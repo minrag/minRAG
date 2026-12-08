@@ -39,6 +39,7 @@ import (
 	"gitee.com/chunanyong/zorm"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/remote"
 	"github.com/cloudwego/hertz/pkg/app"
 	"golang.org/x/net/html"
 )
@@ -428,67 +429,58 @@ func (component *WebScraper) FetchPage(ctx context.Context, document *Document, 
 	var cancel1 context.CancelFunc
 
 	if component.RemoteChromeAddress != "" {
-		allocatorContext, cancel1 = chromedp.NewRemoteAllocator(ctx, component.RemoteChromeAddress)
+		allocatorContext, cancel1 = remote.NewAllocator(ctx, component.RemoteChromeAddress)
 	} else {
 		allocatorContext, cancel1 = chromedp.NewExecAllocator(ctx, component.chromedpOptions...)
 	}
 	defer cancel1()
 	chromeCtx, cancel2 := chromedp.NewContext(allocatorContext)
 	defer cancel2()
-	// 执行一个空task, 用提前创建Chrome实例
-	//chromedp.Run(chromeCtx, make([]chromedp.Action, 0, 1)...)
 
 	//创建一个上下文,超时时间为60s
 	chromeCtx, cancel3 := context.WithTimeout(chromeCtx, time.Duration(component.Timeout)*time.Second)
 	defer cancel3()
 
-	title := ""
-	qsLen := len(component.QuerySelector)
-	hcs := make([]string, qsLen)
-	hrefs := make([][]string, qsLen)
+	if _, err := chromedp.Call(chromeCtx, emulation.SetUserAgentOverride, emulation.SetUserAgentOverrideParams{
+		UserAgent: userAgent,
+	}); err != nil {
+		return nil, err
+	}
+	if _, err := chromedp.Call(chromeCtx, emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
+		Width:             1920,
+		Height:            1080,
+		DeviceScaleFactor: 1,
+		ScreenOrientation: &emulation.ScreenOrientation{
+			Type: emulation.ScreenOrientationTypePortraitPrimary,
+		},
+	}); err != nil {
+		return nil, err
+	}
 
-	//执行动作
-	err := chromedp.Run(chromeCtx, chromedp.Tasks{
-		// 启用网络事件监听,这是关键一步
-		//network.Enable(),
-		// 可同时设置额外请求头
-		//network.SetExtraHTTPHeaders(network.Headers{"Accept-Language": "zh-CN,zh;q=0.9", "User-Agent": userAgent}),
-
-		// 覆盖 navigator.userAgent 等
-		emulation.SetUserAgentOverride(userAgent),
-		// 指定分辨率的窗口
-		emulation.SetDeviceMetricsOverride(1920, 1080, 1.0, false).
-			WithScreenOrientation(&emulation.ScreenOrientation{
-				Type:  emulation.OrientationTypePortraitPrimary,
-				Angle: 0,
-			}),
-
+	if err := chromedp.Do(chromeCtx,
 		chromedp.Navigate(webURL),
-		// 双重等待机制
-		chromedp.WaitReady("body", chromedp.BySearch), // 等待body标签存在
-		chromedp.Sleep(2 * time.Second),               // 容错性等待
+		chromedp.WaitReady(chromedp.Search("body")), // 等待body标签存在
+		chromedp.Sleep(2*time.Second),               // 容错性等待
+	); err != nil {
+		return nil, err
+	}
 
-		// 自定义处理逻辑,忽略页面错误
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			for i := 0; i < qsLen; i++ {
-				//获取网页的内容,chromedp.AtLeast(0)立即执行,不要等待
-				//err := chromedp.OuterHTML(component.QuerySelector[i], &hcs[i], chromedp.ByQueryAll, chromedp.AtLeast(0)).Do(ctx)
-				outerHTMLs := make([]string, 0)
-				err := chromedp.Evaluate(fmt.Sprintf(`Array.from(document.querySelectorAll('%s')).map(el => el.innerText)`, component.QuerySelector[i]), &outerHTMLs).Do(ctx)
-				if err != nil {
-					continue
-				}
-				hcs = append(hcs, outerHTMLs...)
-				// 获取页面的超链接
-				if component.Depth > 1 {
-					chromedp.Evaluate(fmt.Sprintf("Array.from(document.querySelectorAll('%s a')).map(a => a.href)", component.QuerySelector[i]), &hrefs[i]).Do(ctx)
-				}
-			}
-			return nil
-		}),
-		// 获取网页的title,放到最后再执行
-		chromedp.Title(&title),
-	})
+	hcs := make([]string, len(component.QuerySelector))
+	hrefs := make([][]string, len(component.QuerySelector))
+	for i, selector := range component.QuerySelector {
+		textExpr := fmt.Sprintf(`Array.from(document.querySelectorAll('%s')).map(el => el.innerText)`, selector)
+		texts, err := chromedp.Run(chromeCtx, chromedp.Evaluate[[]string](textExpr))
+		if err != nil {
+			continue
+		}
+		hcs = append(hcs, texts...)
+		if component.Depth > 1 {
+			linksExpr := fmt.Sprintf(`Array.from(document.querySelectorAll('%s a')).map(a => a.href)`, selector)
+			hrefs[i], _ = chromedp.Run(chromeCtx, chromedp.Evaluate[[]string](linksExpr))
+		}
+	}
+
+	title, err := chromedp.Run(chromeCtx, chromedp.Title())
 	if err != nil {
 		return nil, err
 	}
