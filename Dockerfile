@@ -1,5 +1,5 @@
 # 构建阶段
-FROM rockylinux/rockylinux:10.1 AS builder
+FROM rockylinux/rockylinux:10.3 AS builder
 
 # 安装编译依赖
 RUN dnf update -y && dnf install -y gcc g++ unzip wget
@@ -7,9 +7,9 @@ RUN dnf update -y && dnf install -y gcc g++ unzip wget
 # 设置工作目录
 WORKDIR /app
 
-RUN wget https://golang.google.cn/dl/go1.26.4.linux-amd64.tar.gz && \
+RUN wget https://golang.google.cn/dl/go1.27.4.linux-amd64.tar.gz && \
     rm -rf /usr/local/go && \
-    tar -C /usr/local -xzf go1.26.4.linux-amd64.tar.gz
+    tar -C /usr/local -xzf go1.27.4.linux-amd64.tar.gz
 
 # 设置国内代理
 #RUN /usr/local/go/bin/go env -w GOPROXY=https://mirrors.aliyun.com/goproxy/,direct
@@ -27,7 +27,7 @@ RUN rm -rf /app/minragdatadir/dict && \
     rm -rf /app/minragdatadir/dict.zip
 
 # 构建markitdown
-FROM python:3.12.13 AS markitdown
+FROM python:3.12.16 AS markitdown
 
 # 设置工作目录
 WORKDIR /app
@@ -42,7 +42,7 @@ python3 build.py
 
 
 # 运行阶段,vec0 需要依赖glibc,使用rockylinux镜像
-FROM rockylinux/rockylinux:10.1
+FROM rockylinux/rockylinux:10.3
 
 # 安装运行时依赖
 RUN dnf update -y 
