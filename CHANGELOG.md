@@ -1,3 +1,7 @@
+v0.1.8
+- 升级组件
+- 完善注释,文档
+
 v0.1.7
 - user 修改为 userinfo
 - room 修改为 conversation
