@@ -23,63 +23,52 @@ const (
 
 	// 基本目录
 	datadir = "minragdatadir/"
-	// 数据目录,如果不存在认为是第一次安装启动,会创建默认的数据
-	sqliteDBfile = datadir + "minrag.db"
 
-	// config 配置的表名称
-	tableConfigName = "config"
+	// 默认数据库连接配置文件
+	defaultConfigFile = datadir + "config.yaml"
 
-	// userinfo 用户的表名称
-	tableUserinfoName = "userinfo"
-	// site  站点信息
-	tableSiteName = "site"
+	// 前端构建产物目录
+	frontDir = datadir + "front/"
 
-	// 知识库 knowledgeBase
-	tableKnowledgeBaseName = "knowledge_base"
+	// 用户知识库文件目录
+	usersDir = datadir + "users/"
 
-	// 文档
-	tableDocumentName = "document"
+	// Codex App Server 目录
+	codexBaseDir     = datadir + "codex-app-server/"
+	codexAgentsDir   = codexBaseDir + "agents/"
+	defaultCodexHome = codexBaseDir + "codex-home"
 
-	// 文档分块
-	tableDocumentChunkName = "document_chunk"
+	// settings 表固定主键
+	settingsId = "1"
 
-	// 向量化的数据表
-	tableVecDocumentChunkName = "vec_document_chunk"
+	// 认证上下文中的用户标识
+	tokenUserId   = "userId"
+	tokenUserRole = "userRole"
 
-	// 组件表
-	tableComponentName = "component"
+	// 版本号
+	version = "v0.2.0"
 
-	// 智能体
-	tableAgentName = "agent"
+	// JWT 签发者
+	jwtIssuer = "minrag"
+	// 管理 JWT 有效期,单位秒(24小时)
+	jwtExpiresSeconds = 24 * 60 * 60
 
-	// 聊天室
-	tableConversationName = "conversation"
-
-	// 消息日志
-	tableMessageLogName = "message_log"
-
-	//---------------------------//
-
-	// 模板的路径
-	templateDir = datadir + "template/"
-
-	// 主题的路径
-	themeDir = templateDir + "theme/"
-
-	// 静态化文件目录,网站生成的静态html
-	staticHtmlDir = datadir + "statichtml/"
-
-	tokenUserId = "userId"
-
-	letters = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-
-	userTypeKey = "userType" //0访客,1管理员
-
-	defaultPageSize = 10
-
-	// 静态文件压缩后缀,兼容Nginx gzip_static
-	compressedFileSuffix = ".gz"
-
-	//版本号
-	version = "v0.1.7"
+	// 上传文件大小上限 1MiB
+	maxUploadFileSize = 1 << 20
+	// 每个知识库最多文件数
+	maxFilesPerKnowledgeBase = 100
+	// 单个文件注入上下文的大小上限 16KiB
+	maxKnowledgeContextPerFile = 16 << 10
+	// 知识库参考资料注入上下文的总大小上限 64KiB
+	maxKnowledgeContextTotal = 64 << 10
+	// 回合执行超时默认值,单位秒
+	defaultTimeoutSeconds = 7200
+	// 单个回合的输入上限 64KiB
+	maxTurnContentSize = 64 << 10
+	// App Server 回复大小上限 2MiB
+	maxCodexReplySize = 2 << 20
+	// 每个 Agent 排队及运行任务总容量
+	maxRunQueueSize = 100
+	// OpenAI 兼容接口的输入文本上限
+	maxOpenAIInputSize = 256 << 10
 )

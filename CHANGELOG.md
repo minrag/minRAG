@@ -1,3 +1,12 @@
+v0.2.0
+- 按 AGENTS.md 技术设计规范重建项目
+- 引入 Codex App Server 适配,每回合独立子进程,共享 CODEX_HOME,Agent 独立工作目录
+- 新增用户、API Key、模型预设、全局设置、Agent、知识库、会话、消息、任务队列数据模型
+- 新增多用户归属校验、Argon2id 密码、HS256 JWT、应用 API Key
+- 新增知识库文件管理与 MarkItDown 转换
+- 新增 OpenAI 兼容 `/v1/models` 与 `/v1/chat/completions`
+- 新增 React + TypeScript + Tailwind 4 + shadcn/ui 前端
+
 v0.1.8
 - 升级组件
 - 完善注释,文档

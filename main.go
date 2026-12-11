@@ -18,57 +18,78 @@
 package main
 
 import (
+	"context"
+	"flag"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app/server"
-	// "github.com/hertz-contrib/gzip"
 )
 
-// 变量的位置不要更改!!!!!,实际是做初始化使用的,优先级高于init函数!!!
-
-// 是否已经安装过了
-var installed = isInstalled()
-
-// 加载配置文件
-var config, site = loadInstallConfig()
-
-// 服务器url路径
-var httpServerPath = "http://"
-
-// hertz对象,可以在其他地方使用
-var h = server.Default(server.WithHostPorts(config.ServerPort), server.WithBasePath(config.BasePath), server.WithMaxRequestBodySize(config.MaxRequestBodySize), server.WithKeepAliveTimeout(time.Second*time.Duration(600)))
-
-func init() {
-
-	// 设置随机种子
-	// rand.Seed(time.Now().UnixNano())
-
-	// gzip压缩文件,产生  xxx.html.gz 文件,https://www.cloudwego.io/zh/docs/hertz/tutorials/basic-feature/middleware/gzip/
-	// h.Use(gzip.Gzip(gzip.DefaultCompression))
-}
-
 func main() {
-	//https://github.com/cloudwego/hertz/issues/292
+	// https://github.com/cloudwego/hertz/issues/292
 	defer InitLog().Close()
 
-	// 初始化语言包
-	initLocale()
+	configPath := flag.String("config", defaultConfigFile, "path to config.yaml")
+	flag.Parse()
 
-	// 加载页面模板
-	err := loadTemplate()
-	if err != nil { // 初始化模板异常
-		panic(funcT("Template initialization anomaly"))
+	if err := os.MkdirAll(datadir, 0o755); err != nil {
+		panic(err)
 	}
 
-	message := funcT("Open the front-end in the browse") + ": "
-	if strings.HasPrefix(config.ServerPort, ":") {
+	// 1. 读取数据库连接配置并连接已初始化的数据库
+	databaseCfg, err := loadDatabaseConfig(*configPath)
+	if err != nil {
+		panic(err)
+	}
+	databaseCfg, err = normalizeDatabaseConfig(databaseCfg)
+	if err != nil {
+		panic(err)
+	}
+	if err := initDBDao(databaseCfg); err != nil {
+		panic(err)
+	}
+	ctx := context.Background()
+	if err := checkDatabaseStructure(ctx); err != nil {
+		panic(err)
+	}
+
+	// 2. 读取全局设置并校验运行参数
+	if err := initRuntimeSettings(ctx); err != nil {
+		panic(err)
+	}
+	if err := initAgentDirectories(); err != nil {
+		panic(err)
+	}
+	if err := initUsersDirectory(); err != nil {
+		panic(err)
+	}
+	// 服务重启后把未结束任务标记为中断
+	if err := markInterruptedRuns(ctx); err != nil {
+		FuncLogError(ctx, err)
+	}
+
+	// 3. 使用 settings 初始化 Hertz 并注册路由
+	h := server.Default(
+		server.WithHostPorts(settings.ServerPort),
+		server.WithBasePath(settings.BasePath),
+		server.WithMaxRequestBodySize(settings.MaxRequestBodySize),
+		server.WithKeepAliveTimeout(600*time.Second),
+	)
+	registerRoutes(h)
+
+	// 4. 输出访问地址
+	httpServerPath := "http://"
+	if strings.HasPrefix(settings.ServerPort, ":") {
 		httpServerPath += "127.0.0.1"
 	}
-	httpServerPath += config.ServerPort + config.BasePath
-	message += httpServerPath
-	message += "\n" + funcT("Open the back-end in the browser") + ": " + httpServerPath + "admin/login"
+	httpServerPath += settings.ServerPort + settings.BasePath
+	if !strings.HasSuffix(httpServerPath, "/") {
+		httpServerPath += "/"
+	}
+	message := "Open minRAG in the browser" + ": " + httpServerPath
 	fmt.Println(message)
 
 	// 启动服务

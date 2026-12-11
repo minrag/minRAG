@@ -18,7 +18,8 @@ natsdata/
 .VSCodeCounter/
 .claude/
 minragdatadir/markitdown/
-
+minragdatadir/codex-app-server
+minragdatadir/public/front
 *.swp
 
 # temp ignore
@@ -47,3 +48,13 @@ iprepo.txt
 
 
 _output
+# minRAG runtime data
+minragdatadir/config.yaml
+minragdatadir/minrag.db
+minragdatadir/users/
+minragdatadir/front/
+minragdatadir/codex-app-server/agents/
+minragdatadir/codex-app-server/codex-home/
+front/node_modules/
+
+minragdatadir/markitdown/

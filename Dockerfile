@@ -1,59 +1,51 @@
-# 构建阶段
+# 前端构建阶段
+FROM node:22.22.0 AS frontend
+
+WORKDIR /app/front
+COPY front/package.json front/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY front/ ./
+RUN npm run build
+
+# 后端构建阶段
 FROM rockylinux/rockylinux:10.3 AS builder
 
-# 安装编译依赖
-RUN dnf update -y && dnf install -y gcc g++ unzip wget
+RUN dnf update -y && dnf install -y gcc gcc-c++ wget unzip
 
-# 设置工作目录
 WORKDIR /app
 
 RUN wget https://golang.google.cn/dl/go1.27.4.linux-amd64.tar.gz && \
     rm -rf /usr/local/go && \
     tar -C /usr/local -xzf go1.27.4.linux-amd64.tar.gz
 
-# 设置国内代理
-#RUN /usr/local/go/bin/go env -w GOPROXY=https://mirrors.aliyun.com/goproxy/,direct
-RUN /usr/local/go/bin/go env -w GOPROXY=https://goproxy.cn,direct
+ENV PATH=/usr/local/go/bin:$PATH
+RUN go env -w GOPROXY=https://goproxy.cn,direct
 
-# 复制项目代码
 COPY . .
+RUN CGO_ENABLED=1 go build -ldflags "-w -s" -o minrag .
 
-# 编译项目
-RUN /usr/local/go/bin/go build --tags "fts5" -ldflags "-w -s" -o minrag
+# 使用前端构建产物覆盖
+COPY --from=frontend /app/minragdatadir/front ./minragdatadir/front
 
-# 初始化文件
-RUN rm -rf /app/minragdatadir/dict && \
-    unzip /app/minragdatadir/dict.zip -d /app/minragdatadir && \
-    rm -rf /app/minragdatadir/dict.zip
-
-# 构建markitdown
+# MarkItDown 构建阶段(可选 Office 转换)
 FROM python:3.12.16 AS markitdown
 
-# 设置工作目录
 WORKDIR /app
-RUN apt install git -y && \
-git clone https://gitee.com/minrag/markitdown.git && \
-cd /app/markitdown && \
-pip install PyInstaller && \
-## 安装依赖
-pip install -e 'packages/markitdown[all]' && \
-## 编译打包
-python3 build.py
+RUN apt-get update && apt-get install -y git
+RUN git clone https://gitee.com/minrag/markitdown.git /app/markitdown && \
+    cd /app/markitdown && \
+    git checkout c57a934fb7cd9852afa04cadd9d4180f68738756 && \
+    pip install PyInstaller && \
+    pip install -e 'packages/markitdown[all]' && \
+    python3 build.py
 
-
-# 运行阶段,vec0 需要依赖glibc,使用rockylinux镜像
+# 运行阶段
 FROM rockylinux/rockylinux:10.3
 
-# 安装运行时依赖
-RUN dnf update -y 
-##RUN dnf install -y libgcc libstdc++ sqlite
+RUN dnf update -y
 
-# 设置工作目录
 WORKDIR /app
 
-RUN mkdir -p ./minragdatadir/markitdown
-
-# 复制编译产物
 COPY --from=builder /app/minrag .
 COPY --from=builder /app/minragdatadir ./minragdatadir/
 COPY --from=markitdown /app/markitdown/dist/markitdown ./minragdatadir/markitdown/

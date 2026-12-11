@@ -1,372 +1,95 @@
-<img src="minragdatadir/public/minrag-logo.png" height="150px" />    
+<img src="minragdatadir/public/minrag-logo.png" height="150px" />
 
-<a href="./README.md">English</a> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./minragdatadir/public/doc/index.md">Help</a>
+<a href="./README.md">English</a> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./AGENTS.md">Design</a>
 
-## RAG Has Never Been So Easy      
-minRAG is a RAG system built from scratch, pursuing extreme simplicity and power, with no more than 10,000 lines of code. It supports AI platforms such as OpenAI, Gitee AI, Baidu Qianfan, Tencent Cloud LKE, Alibaba Cloud BaiLian, and ByteDance Volcano Engine. No installation is required; just double-click to start.    
-It uses FTS5 for BM25 full-text search and Vec for vector retrieval. It implements components such as MarkdownConverter, DocumentSplitter, OpenAIDocumentEmbedder, SQLiteVecDocumentStore, OpenAITextEmbedder, VecEmbeddingRetriever, FtsKeywordRetriever, DocumentChunkReranker, PromptBuilder, OpenAIChatMemory, OpenAIChatGenerator, ChatMessageLogStore, Pipeline, etc., supporting pipeline setup and extension.  
+## Agent Workspace, Powered by Codex App Server
 
-## Supported AI PlatformsSince       
-reranker does not have a unified standard, the `base_url` in the component parameters must be filled in with the complete path.  
+minRAG is a compact agent workspace. Each user owns multiple agents; every agent has its own working directory, sessions and knowledge bases. Agent reasoning and conversation execution are delegated to the **Codex App Server** over JSON-RPC on stdio, while Go/Hertz/zorm provide authentication, ownership checks, persistence, knowledge base storage and the OpenAI-compatible API.
 
-### OpenAI    
-**minRAG implements the standard specifications of OpenAI, and all platforms compatible with OpenAI can be used.**  
+- Multi-user, multi-agent, multi-conversation. One FIFO queue per agent, different agents run concurrently.
+- A single deployment-level `CODEX_HOME`; every agent gets its own `cwd` under `minragdatadir/codex-app-server/agents/<agentID>`.
+- Knowledge bases support shared, agent-specific and conversation-specific scopes. Office files can be converted with MarkItDown.
+- OpenAI-compatible `/v1/models` and `/v1/chat/completions`, authenticated with application API keys.
+- SQLite by default, PostgreSQL supported with the same schema.
 
-### Gitee AI (Default)  
-The default AI platform is [Gitee AI](https://ai.gitee.com). Gitee AI offers 100 free calls per day.  
-- On the registration or settings page, fill in `base_url` for the AI platform as `https://ai.gitee.com/v1`.  
-- On the registration or settings page, fill in `api_key` with a free or paid token.    
-- `OpenAITextEmbedder` defaults to using the `Qwen3-Embedding-8B` model.  
-- `DocumentChunkReranker` defaults to using the `Qwen3-Reranker-8B` model. 
-- `OpenAIChatGenerator` is recommended to use the `DeepSeek-V4-Pro` model.  
+## Requirements
 
-### Tencent Cloud LKE Knowledge Engine
-- On the registration or settings page, fill in `base_url` for the AI platform as `SecretId`, or configure it in the component parameters as `{"SecretId":"xxx"}`.    
-- On the registration or settings page, fill in `api_key` as `SecretKey`, or configure it in the component parameters as `{"SecretKey":"xxx"}`.
-- `LKETextEmbedder` and `LKEDocumentEmbedder` default to using the `lke-text-embedding-v2` model.  
-- `LKEDocumentChunkReranker` defaults to using the `lke-reranker-base` model.  
-- `OpenAIChatGenerator` [connects using the OpenAI SDK method](https://console.cloud.tencent.com/lkeap). The component parameter configuration is `{"base_url":"https://api.lkeap.cloud.tencent.com/v1","api_key":"xxx","model":"DeepSeek-V4-Pro"}`.  
-- Remember to modify the components in the pipeline.  
+| Dependency | Version |
+| --- | --- |
+| Go | 1.27 (build baseline 1.27.4, CGO enabled) |
+| Node.js / npm | 22.22.0 / 10.9.4 |
+| Codex App Server | Windows x86_64 standalone `0.175.0` in `minragdatadir/codex-app-server/` |
+| MarkItDown | Optional, for `.docx`, `.xlsx`, `.pptx` conversion |
 
-### Baidu QianFan  
-- On the registration or settings page, fill in `base_url` for the AI platform as `https://qianfan.baidubce.com/v2`.  
-- On the registration or settings page, fill in `api_key` with a permanently valid API Key.  
-- `OpenAITextEmbedder` and `OpenAIDocumentEmbedder` default to using the `qwen3-embedding-8b` model.  
-- `QianFanDocumentChunkReranker` defaults to using the `qwen3-reranker-8b` model.  
-- `OpenAIChatGenerator` is recommended to use the `DeepSeek-V4-Pro` model.  
-- Remember to modify the components in the pipeline.  
+## Quick Start
 
-### Alibaba Cloud BaiLian
-- On the registration or settings page, fill in `base_url` for the AI platform as `https://dashscope.aliyuncs.com/compatible-mode/v1`.
-- On the registration or settings page, fill in `api_key` with the applied API KEY.
-- `OpenAITextEmbedder` and `OpenAIDocumentEmbedder` default to using the `text-embedding-v3` model, with 1024 dimensions.
-- The component parameter configuration for `BaiLianDocumentChunkReranker` is `{"base_url":"https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank","model":"qwen3-rerank","top_n":5,"score":0.1}`.
-- `OpenAIChatGenerator` is recommended to use the `DeepSeek-V4-Pro` model.
-- Remember to modify the components in the pipeline.  
+```powershell
+# 1. Initialize SQLite (or use minragdatadir/minrag.pgsql.sql with psql)
+sqlite3 .\minragdatadir\minrag.db ".bail on" ".read minragdatadir/minrag.sql"
 
-### ByteDance Volcano Engine  
-- On the registration or settings page, fill in `base_url` for the AI platform as `https://ark.cn-beijing.volces.com/api/v3`.  
-- On the registration or settings page, fill in `api_key` with the applied API KEY.  
-- `OpenAITextEmbedder` and `OpenAIDocumentEmbedder` are recommended to use the `doubao-embedding` model, compatible with 1024 dimensions.
-- Volcano Engine does not currently have a Reranker model, so it is recommended to use Reranker models from other platforms or remove it.
-- `OpenAIChatGenerator` is recommended to use the `DeepSeek-V4-Pro` model.
-- Remember to modify the components in the pipeline.
+# 2. Build the frontend into minragdatadir/front
+npm --prefix front ci
+npm --prefix front run build
 
-## UI Preview
-<img src="minragdatadir/public/demo.png" width="600px" />    
-
-<img src="minragdatadir/public/index.png" width="600px" />    
-
-## Markitdown Integration (Default)
-Use [https://gitee.com/minrag/markitdown](https://gitee.com/minrag/markitdown) to parse documents, The compiled ```dist/markitdown``` from ```python build.py``` should be placed in the ```minragdatadir``` directory. Example configuration for the ```MarkdownConverter``` component:
-```json
-{
-    "model":"Qwen3-VL-30B-A3B-Instruct", 
-    "prompt":"Accurately extract the content of the image and directly describe the image without any irrelevant guidance or similar information.", 
-    "markitdown":"minragdatadir/markitdown/markitdown",
-    "markdownDir":"minragdatadir/upload/markitdown/markdown",
-    "imageFileDir":"minragdatadir/upload/markitdown/image",
-    "imageURLPrefix":"/upload/markitdown/image"
-}
-```   
-Description:
-- `model`:Image analysis model
-- `prompt`:Understand the prompts for images in the document
-- `markitdown`:markitdown command
-- `markdownDir`:Generated Markdown File Directory
-- `imageFileDir`:Directory for storing images
-- `imageURLPrefix`:images URL prefix 
-
-## Tika Integration 
-By default, minRAG only supports text formats like Markdown and plain text. To parse document content, you can use the ```TikaConverter``` component to call the ```tika``` service. Example configuration for ```TikaConverter```:
-```json
-{
-    "tikaURL": "http://localhost:9998/tika",
-    "defaultHeaders": {
-        "Content-Type": "application/octet-stream"
-    }
-}
+# 3. Run from the project root
+go run .
 ```
 
-Start the ```tika``` service with this command:
-```shell
-## Apache Tika 3.x requires JDK 11 or later
-java -jar tika-server-standard-3.1.0.jar --host=0.0.0.0 --port=9998
+Open `http://127.0.0.1:738/`. The test administrator is `admin@admin.com` / `minRAG-Test-Admin!`; replace the password and `settings.jwt_secret` before deployment.
 
-## To disable logging
-#nohup java -jar tika-server-standard-3.1.0.jar --host=0.0.0.0 --port=9998 >/dev/null 2>&1 &
+## Configuration
+
+`minragdatadir/config.yaml` only defines the database connection. Missing file means the default SQLite connection.
+
+```yaml
+database:
+  dsn: "file:minragdatadir/minrag.db?mode=rw&_foreign_keys=on&_busy_timeout=5000"
+  driverName: sqlite3
+  dialect: sqlite
+  maxOpenConns: 1
+  maxIdleConns: 1
+  connMaxLifetimeSecond: 600
+  slowSQLMillis: -1
 ```
 
-Alternatively, download [tika-windows](https://pan.baidu.com/s/1OR0DaAroxf8dBTwDz36Ceww?pwd=1234) and use ```start.bat``` to launch Tika.
+For PostgreSQL use `driverName: postgres`, `dialect: postgresql` and a deployment DSN. Global service settings live in the `settings` table (`id = '1'`); model providers live in `models`. Set the upstream credential before chatting:
 
-Note: Modify the parameters in your ```indexPipeline``` workflow by replacing the original ```MarkdownConverter``` with ```TikaConverter```:
-```json
-{
-  "id": "indexPipeline",
-  "downStream": [
-    {
-      "id": "TikaConverter",
-      "downStream": [{"id": "DocumentSplitter"}]
-    },
-    {
-      "id": "DocumentSplitter",
-      "downStream": [{"id": "OpenAIDocumentEmbedder"}]
-    },
-    {
-      "id": "OpenAIDocumentEmbedder",
-      "downStream": [{"id": "SQLiteVecDocumentStore"}]
-    },
-    {
-      "id": "SQLiteVecDocumentStore"
-    }
-  ]
-}
-```
-## Agentic AI
-Index Component Configuration:  
-```json
-{
-  "id": "indexPipeline",
-  "downStream": [
-    {
-      "id": "MarkdownConverter",
-      "downStream": [{"id": "MarkdownIndex"}]
-    },
-    {
-      "id": "MarkdownIndex",
-      "downStream": [{"id": "SQLiteVecDocumentStore"}]
-    },
-    {
-      "id": "SQLiteVecDocumentStore"
-    }
-  ]
-}
-```
-default Component Configuration: 
-```json
-{
-  "id": "default",
-  "downStream": [
-    {
-      "id": "MarkdownRetriever",
-      "downStream": [{"id": "FtsKeywordRetriever"}]
-    },
-    {
-      "id": "FtsKeywordRetriever",
-      "downStream": [{"id": "PromptBuilder"}]
-    },
-    {
-      "id": "PromptBuilder",
-      "downStream": [{"id": "OpenAIChatMemory"}]
-    },
-    {
-      "id": "OpenAIChatMemory",
-      "downStream": [{"id": "OpenAIChatGenerator"}]
-    },
-    {
-      "id": "OpenAIChatGenerator",
-      "downStream": [{"id": "ChatMessageLogStore"}]
-    },
-    {
-      "id": "ChatMessageLogStore"
-    }
-  ]
-}
+```sql
+UPDATE models SET api_key = '<your-model-api-key>' WHERE id = 'default';
 ```
 
-## Development Environment  
-minRAG uses ```https://github.com/wangfenjin/simple``` as the FTS5 full-text search extension. The compiled libsimple file is placed in the ```minragdatadir/extensions``` directory. If minRAG fails to start and reports an error connecting to the database, please check if the libsimple file is correct. If you need to recompile libsimple, please refer to https://github.com/wangfenjin/simple.  
+See [AGENTS.md](./AGENTS.md) for every field.
 
-The default port is 738, and the backend management address is http://127.0.0.1:738/admin/login.  
-First, unzip ```minragdatadir/dict.zip```.  
-Run ```go run --tags "fts5" .```.  
-Package: ```go build --tags "fts5" -ldflags "-w -s"```.  
+## OpenAI-Compatible API
 
-The development environment requires CGO compilation configuration. Set ```set CGO_ENABLED=1```, download [mingw64](https://github.com/niXman/mingw-builds-binaries/releases) and [cmake](https://cmake.org/download/), and configure the bin to the environment variables. Note to rename ```mingw64/bin/mingw32-make.exe``` to ```make.exe```.  
-Modify vscode's launch.json to add ``` ,"buildFlags": "--tags=fts5" ``` for debugging fts5.  
-Test needs to be done manually: ```go test -v -count=1 -timeout 30s --tags "fts5" -run ^TestVecQuery$ gitee.com/minrag/minrag```.  
-Package: ```go build --tags "fts5" -ldflags "-w -s"```.  
-When recompiling simple, it is recommended to use the precompiled version from ```https://github.com/wangfenjin/simple```.  
-Note to modify the Windows compilation script, remove the ```libgcc_s_seh-1.dll``` and ```libstdc++-6.dll``` dependencies for mingw64 compilation, and turn off ```BUILD_TEST_EXAMPLE``` as there are conflicts.  
-```bat
-rmdir /q /s build
-mkdir build && cd build
-cmake .. -G "Unix Makefiles" -DBUILD_TEST_EXAMPLE=OFF -DCMAKE_INSTALL_PREFIX=release -DCMAKE_CXX_FLAGS="-static-libgcc -static-libstdc++" -DCMAKE_EXE_LINKER_FLAGS="-Wl,-Bstatic -lstdc++ -lpthread -Wl,-Bdynamic"
-make && make install
+Create an API key in the web UI, then call:
+
+```bash
+curl http://127.0.0.1:738/v1/chat/completions \
+  -H "Authorization: Bearer minrag_xxx" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"<agentID>","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-## Backend Management Supports English
-The minRAG backend management currently supports both Chinese and English, with the capability to extend to other languages. Language files are located in ```minragdatadir/locales```. By default, the system uses Chinese (```zh-CN```) upon initial installation. If English is preferred, you can modify the ```"locale":"zh-CN"``` to ```"locale":"en-US"``` in the ```minragdatadir/install_config.json``` file before installation. Alternatively, after successful installation, you can change the ```Language``` setting to ```English``` in the ```Settings``` and restart the system to apply the changes.
+`GET /v1/models` lists the agents owned by the authenticated user.
 
-## Table Structure  
-ID defaults to timestamp (23 digits) + random number (9 digits), globally unique.  
-Table creation statement ```minragdatadir/minrag.sql```  
+## Project Layout
 
-### Configuration (Table Name: config)
-Reads ```minragdatadir/install_config.json``` during installation.
+```text
+main.go                  startup: config, database, settings, HTTP
+utilDB.go                zorm connection, config.yaml, transactions
+minragEntity.go          entities, table constants, knowledge file JSON
+auth.go / password.go    login, JWT, API keys, Argon2id
+routes.go / response.go  admin API and response envelope
+codex.go / runtimeSettings.go  App Server JSON-RPC adapter
+runs.go / runRoutes.go   per-agent FIFO queue, SSE, OpenAI compatibility
+agentDirectories.go      agent directory creation and path validation
+knowledgeFiles.go        knowledge base files and MarkItDown
+frontend.go              SPA and static assets
+front/                   React + TypeScript + Tailwind 4 + shadcn/ui
+minragdatadir/           SQL, config, Codex binary, frontend build, user data
+```
 
-| columnName  | Type| Description | Remarks       | 
-|-|---|-|-----|
-| id  | string      | Primary Key | minrag_config |
-| base_path    | string      | Base Path   | Default /     |
-| jwt_secret   | string      | JWT Secret Key      | Randomly generated |
-| jwt_token_key | string      | JWT Key     | Default jwttoken |
-| server_port  | string      | IP:Port     | Default :738  |
-| timeout     | int | JWT Timeout in seconds | Default 7200 |
-| max_request_body_size  | int | Maximum Request Body Size | Default 20M |
-| locale      | string      | Language Pack       | Default zh-CN,en-US |
-| proxy       | string      | HTTP Proxy Address  |       |
-| ai_base_url   | string      | AI base_url |             |
-| ai_api_key    | string      | AI api_key |             |
-| llm_model    | string      | default LLM Model |             |
-| create_time  | string      | Creation Time       | 2006-01-02 15:04:05 |
-| update_time  | string      | Update Time | 2006-01-02 15:04:05 |
-| create_user  | string      | Creator     | Initialized as system |
-| sortno      | int | Sort Order  | Descending    |
-| status      | int | Status      | Disabled(0), Enabled(1) |
+## License
 
-### Userinfo (Table Name: userinfo)
-| columnName  | Type| Description | Remarks       | 
-|---|---|-|-----|
-| id  | string      | Primary Key | minrag_admin  |
-| account     | string      | Login Name  | Default admin |
-| passWord    | string      | Password    | -     |
-| user_name    | string      | Description | -     |
-| create_time  | string      | Creation Time       | 2006-01-02 15:04:05 |
-| update_time  | string      | Update Time | 2006-01-02 15:04:05 |
-| create_user  | string      | Creator     | Initialized as system |
-| sortno      | int | Sort Order  | Descending    |
-| status      | int | Status      | Disabled(0), Enabled(1) |
-
-### Site Information (Table Name: site)
-| columnName    | Type| Description | Remarks       | 
-|-----|---|-|-----|
-| id    | string      | Primary Key | minrag_site   |
-| title | string      | Site Name   | -     |
-| keyword       | string      | Keywords    | -     |
-| description   | string      | Site Description    | -     |
-| theme | string      | Default Theme       | Default is default |
-| theme_pc       | string      | PC Theme    | Fetched from cookie first, if not, from Header, then written to cookie, default is default |
-| theme_wap      | string      | Mobile Theme| Fetched from cookie first, if not, from Header, then written to cookie, default is default |
-| theme_wx       | string      | WeChat Theme| Fetched from cookie first, if not, from Header, then written to cookie, default is default |
-| logo  | string      | Logo| -     |
-| favicon       | string      | Favicon     | -     |
-| create_time    | string      | Creation Time       | 2006-01-02 15:04:05 |
-| update_time    | string      | Update Time | 2006-01-02 15:04:05 |
-| create_user    | string      | Creator     | Initialized as system |
-| sortno| int | Sort Order  | Descending    |
-| status| int | Status      | Disabled(0), Enabled(1) |
-
-### Knowledge Base (Table Name: knowledge_base)
-| columnName  | Type| Description | Remarks       | 
-|-|---|-|-----|
-| id  | string      | Primary Key | URL path, separated by /, e.g., /web/ |
-| name| string      | Knowledge Base Name | -     |
-| pid | string      | Parent Knowledge Base ID | Parent Knowledge Base ID |
-| knowledge_base_type   | int | Knowledge Base Type | -     |
-| create_time  | string      | Creation Time       | 2006-01-02 15:04:05 |
-| update_time  | string      | Update Time | 2006-01-02 15:04:05 |
-| create_user  | string      | Creator     | Initialized as system |
-| sortno      | int | Sort Order  | Descending    |
-| status      | int | Status      | Disabled(0), Enabled(1) |
-
-### Document (Table Name: document)
-| columnName  | Type| Description | Tokenized | Remarks  | 
-|-|---|-|-|------|
-| id  | string      | Primary Key | No| URL path, separated by /, e.g., /web/nginx-use-hsts |
-| name| string      | Document Name       | No| -|
-| knowledge_base_id     | string      | Knowledge Base ID   | No| -|
-| knowledge_base_name   | string      | Knowledge Base Name | No| -|
-| toc | string      | Table of Contents   | No| -|
-| summary     | string      | Summary     | No| -|
-| markdown    | string      | Markdown Content    | No| -|
-| file_path    | string      | File Path   | No| -|
-| file_size    | int | File Size   | No| -|
-| file_ext     | string      | File Extension      | No| -|
-| create_time  | string      | Creation Time       | - | 2006-01-02 15:04:05      |
-| update_time  | string      | Update Time | - | 2006-01-02 15:04:05      |
-| create_user  | string      | Creator     | - | Initialized as system    |
-| sortno      | int | Sort Order  | - | Descending       |
-| status      | int | Status      | - | Disabled(0), Enabled(1), Processing(2), Failed(3) |
-
-### Document Chunk (Table Name: document_chunk)
-| columnName  | Type| Description | Tokenized | Remarks  | 
-|-|---|-|-|------|
-| id  | string      | Primary Key | No| -|
-| document_id  | string      | Document ID | No| -|
-| knowledge_base_id     | string      | Knowledge Base ID   | No| -|
-| knowledge_base_name   | string      | Knowledge Base Name | No| -|
-| title       | string      | title         | -      |    -    |
-| parent_id    | string      | parent_id      | -      |    -    |
-| pre_id       | string      | pre node ID   | -      |    -    |
-| next_id      | string      | next_id        | -      |    -    |
-| level       | int         | title level   | -      |    -    |
-| markdown    | string      | Markdown Content    | Yes       | Using jieba tokenizer    |
-| create_time  | string      | Creation Time       | - | 2006-01-02 15:04:05      |
-| update_time  | string      | Update Time | - | 2006-01-02 15:04:05      |
-| create_user  | string      | Creator     | - | Initialized as system    |
-| sortno      | int | Sort Order  | - | Descending       |
-| status      | int | Status      | - | Disabled(0), Enabled(1), Processing(2), Failed(3) |
-
-### Component (Table Name: component)
-| columnName  | Type| Description | Tokenized | Remarks  | 
-|-|---|-|-|------|
-| id  | string      | Primary Key | No| -|
-| component_type       | string      | Component Type      | No| -|
-| parameter   | string      | Component Parameters| No| -|
-| create_time  | string      | Creation Time       | - | 2006-01-02 15:04:05      |
-| update_time  | string      | Update Time | - | 2006-01-02 15:04:05      |
-| create_user  | string      | Creator     | - | Initialized as system    |
-| sortno      | int | Sort Order  | - | Descending       |
-| status      | int | Status      | - | Disabled(0), Enabled(1)  |
-
-### Agent (Table Name: agent)
-| columnName  | Type| Description | Tokenized | Remarks  | 
-|-|---|-|-|------|
-| id  | string      | Primary Key | No| -|
-| name| string      | Agent Name  | No| -|
-| knowledge_base_id     | string      | Knowledge Base ID   | No| -|
-| pipeline_id  | string      | Pipeline ID | No| -|
-| default_reply| string      | Default Reply       | No| -|
-| agent_type   | int | Agent Type  | No| -|
-| agent_prompt | string      | Agent Prompt| No| -|
-| avatar      | string      | Agent Avatar| No| -|
-| welcome     | string      | Welcome Message     | No| -|
-| tools       | string      | Functions to Call   | No| -|
-| memory_length| int | Context Memory Length| No| -|
-| create_time  | string      | Creation Time       | - | 2006-01-02 15:04:05      |
-| update_time  | string      | Update Time | - | 2006-01-02 15:04:05      |
-| create_user  | string      | Creator     | - | Initialized as system    |
-| sortno      | int | Sort Order  | - | Descending       |
-| status      | int | Status      | - | Disabled(0), Enabled(1)  |
-
-### Conversation (Table Name: conversation)
-| Column Name      | Type        | Description    | Tokenized |  Remarks  | 
-| ---              | ---         | ---            | -------   | ------    |
-| id               | string      | Primary Key         | No   |    -  |
-| name             | string      | Chat Room Name        | No   |    -  |
-| agent_id          | string      | Agent ID            | No   |    -  |
-| pipeline_id       | string      | Pipeline ID         | No   |    -  |
-| knowledge_base_id  | string      | Knowledge Base ID   | No   |    -  |
-| user_id           | string      | User ID             | No   |    -  |
-| create_time       | string      | Creation Time       |No    | 2006-01-02 15:04:05|
-
-### Message Log (Table Name: message_log)
-| Column Name      | Type        | Description    | Tokenized |  Remarks  | 
-| ---              | ---         | ---            | -------   | ------    |
-| id               | string      | Primary Key         | No   |    -  |
-| agent_id          | string      | Agent ID            | No   |    -  |
-| conversation_id           | string      | Chat Room ID        | No   |    -  |
-| pipeline_id       | string      | Pipeline ID         | No   |    -  |
-| knowledge_base_id  | string      | Knowledge Base ID   | No   |    -  |
-| user_message      | string      | User's Message      | No   |    -  |
-| ai_message        | string      | AI's Response       | No   |    -  |
-| user_id           | string      | User ID             | No   |    -  |
-| create_time       | string      | Creation Time       |No    | 2006-01-02 15:04:05|
-
-## Copyright and Software Copyright Description
-* The software copyright registration number of this minRAG is 2025SR0616004
-* The software copyright of this minRAG is owned by us, and secondary software copyright applications are prohibited. Infringement will be prosecuted
-* The copyright of programs developed by developers using minRAG belongs to the developers
-* Please retain the copyright without any other restrictions. That is to say, you must include the original license agreement statement in your distribution, whether you distribute it in binary or source code form
-* The open-source version is released under the AGPL-3.0 open-source license and is provided for free use, but it is not allowed to release and sell modified and derivative code as closed-source commercial software!
+GNU Affero General Public License v3.0. See [LICENSE](./LICENSE).

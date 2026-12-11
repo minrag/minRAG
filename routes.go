@@ -1,0 +1,831 @@
+// Copyright (c) 2025 minRAG Authors.
+//
+// This file is part of minRAG.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses>.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"gitee.com/chunanyong/zorm"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/app/server"
+)
+
+// registerRoutes 注册全部 HTTP 路由
+func registerRoutes(h *server.Hertz) {
+	// 登录不需要 JWT
+	h.POST("/api/v1/auth/login", funcLogin)
+
+	api := h.Group("/api/v1")
+	api.Use(authMiddleware())
+	{
+		api.GET("/auth/me", funcMe)
+		api.GET("/models", funcModels)
+
+		api.GET("/agents", funcListAgents)
+		api.POST("/agents", funcCreateAgent)
+		api.PATCH("/agents/:id", funcUpdateAgent)
+		api.DELETE("/agents/:id", funcArchiveAgent)
+
+		api.GET("/knowledge-bases", funcListKnowledgeBases)
+		api.POST("/knowledge-bases", funcCreateKnowledgeBase)
+		api.PATCH("/knowledge-bases/:id", funcUpdateKnowledgeBase)
+		api.DELETE("/knowledge-bases/:id", funcArchiveKnowledgeBase)
+
+		api.GET("/knowledge-bases/:id/files", funcListKnowledgeFiles)
+		api.POST("/knowledge-bases/:id/files", funcUploadKnowledgeFile)
+		api.GET("/knowledge-bases/:id/files/:file", funcDownloadKnowledgeFile)
+		api.DELETE("/knowledge-bases/:id/files/:file", funcDeleteKnowledgeFile)
+
+		api.GET("/agents/:id/knowledge-bases", funcAgentKnowledgeBases)
+		api.PUT("/agents/:id/knowledge-bases/:kb", funcBindKnowledgeBase)
+		api.DELETE("/agents/:id/knowledge-bases/:kb", funcUnbindKnowledgeBase)
+
+		api.GET("/agents/:id/conversations", funcListConversations)
+		api.POST("/agents/:id/conversations", funcCreateConversation)
+		api.GET("/agents/:id/conversations/:conversation/messages", funcConversationMessages)
+		api.GET("/agents/:id/conversations/:conversation/knowledge-bases", funcConversationKnowledgeBases)
+		api.POST("/agents/:id/conversations/:conversation/turns", funcCreateTurn)
+		api.GET("/agents/:id/conversations/:conversation/turns", funcListActiveTurns)
+
+		api.GET("/agents/:id/runs/:run", funcGetRun)
+		api.DELETE("/agents/:id/runs/:run", funcCancelRun)
+
+		api.GET("/api-keys", funcListApiKeys)
+		api.POST("/api-keys", funcCreateApiKey)
+		api.DELETE("/api-keys/:id", funcRevokeApiKey)
+	}
+
+	// OpenAI 兼容接口
+	v1 := h.Group("/v1")
+	v1.Use(apiKeyMiddleware())
+	{
+		v1.GET("/models", funcOpenAIModels)
+		v1.POST("/chat/completions", funcOpenAIChatCompletions)
+	}
+
+	// 前端静态资源
+	h.GET("/", funcFrontIndex)
+	h.HEAD("/", funcFrontIndex)
+	h.GET("/assets/*filepath", funcFrontAsset)
+}
+
+// funcLogin 管理接口登录
+func funcLogin(ctx context.Context, c *app.RequestContext) {
+	var body struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		retError(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(body.Email))
+	if email == "" || body.Password == "" {
+		retError(c, http.StatusUnauthorized, "email or password is incorrect")
+		return
+	}
+	user, err := findUserByEmail(ctx, email)
+	if err != nil || user.Status != 1 || !verifyPassword(body.Password, user.PasswordHash) {
+		retError(c, http.StatusUnauthorized, "email or password is incorrect")
+		return
+	}
+	token, expiresAt, err := newJWTToken(user.Id)
+	if err != nil {
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "sign token failed")
+		return
+	}
+	retJson(c, http.StatusOK, map[string]interface{}{
+		"token":      token,
+		"expires_at": time.Unix(expiresAt, 0).Format(time.RFC3339),
+	})
+}
+
+// funcMe 当前用户信息
+func funcMe(ctx context.Context, c *app.RequestContext) {
+	user, err := findUserById(ctx, currentUserId(c))
+	if err != nil {
+		retError(c, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	retJson(c, http.StatusOK, map[string]interface{}{
+		"id":          user.Id,
+		"email":       user.Email,
+		"system_role": user.SystemRole,
+	})
+}
+
+// funcModels 返回激活的模型预设
+func funcModels(ctx context.Context, c *app.RequestContext) {
+	finder := zorm.NewSelectFinder(tableModelsName).Append("WHERE status=1 ORDER BY id")
+	models := make([]Model, 0)
+	if err := zorm.Query(ctx, finder, &models, nil); err != nil {
+		retError(c, http.StatusInternalServerError, "query models failed")
+		return
+	}
+	data := make([]map[string]interface{}, 0, len(models))
+	for _, model := range models {
+		data = append(data, map[string]interface{}{
+			"id":               model.Id,
+			"name":             model.Name,
+			"model":            model.ModelName,
+			"reasoning_effort": model.ReasoningEffort,
+			"service_tier":     model.ServiceTier,
+			"status":           model.Status,
+		})
+	}
+	retJson(c, http.StatusOK, data)
+}
+
+// funcListAgents 查询当前用户的 Agent
+func funcListAgents(ctx context.Context, c *app.RequestContext) {
+	finder := zorm.NewSelectFinder(tableAgentsName).Append(
+		"WHERE owner_user_id=? AND status=1 ORDER BY id", currentUserId(c))
+	agents := make([]Agent, 0)
+	if err := zorm.Query(ctx, finder, &agents, nil); err != nil {
+		retError(c, http.StatusInternalServerError, "query agents failed")
+		return
+	}
+	data := make([]map[string]interface{}, 0, len(agents))
+	for _, agent := range agents {
+		data = append(data, agentResponse(agent))
+	}
+	retJson(c, http.StatusOK, data)
+}
+
+// agentResponse Agent 对外结构
+func agentResponse(agent Agent) map[string]interface{} {
+	return map[string]interface{}{
+		"id":               agent.Id,
+		"name":             agent.Name,
+		"instructions":     agent.Instructions,
+		"model_profile_id": agent.ModelProfileId,
+		"status":           agent.Status,
+	}
+}
+
+// funcCreateAgent 创建 Agent
+func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	var body struct {
+		Name           string `json:"name"`
+		Instructions   string `json:"instructions"`
+		ModelProfileID string `json:"model_profile_id"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		retError(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		retError(c, http.StatusBadRequest, "name cannot be empty")
+		return
+	}
+	if body.ModelProfileID != "" {
+		model, err := findModelById(ctx, body.ModelProfileID)
+		if err != nil || model.Status != 1 {
+			retError(c, http.StatusBadRequest, "model profile is not available")
+			return
+		}
+	}
+	agentId := generateStringID()
+	if _, err := createAgentDirectory(agentId); err != nil {
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "create agent directory failed")
+		return
+	}
+	agent := Agent{
+		Id:             agentId,
+		OwnerUserId:    userId,
+		Name:           name,
+		Instructions:   body.Instructions,
+		RootPath:       agentRootRelativePath(agentId),
+		ModelProfileId: body.ModelProfileID,
+		Status:         1,
+	}
+	if _, err := execInsert(ctx, &agent); err != nil {
+		removeAgentDirectory(agentId)
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "create agent failed")
+		return
+	}
+	retJson(c, http.StatusCreated, agentResponse(agent))
+}
+
+// funcUpdateAgent 修改 Agent
+func funcUpdateAgent(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	var body struct {
+		Name           *string `json:"name"`
+		Instructions   *string `json:"instructions"`
+		ModelProfileID *string `json:"model_profile_id"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		retError(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	clauses := make([]string, 0, 3)
+	args := make([]interface{}, 0, 5)
+	if body.Name != nil {
+		name := strings.TrimSpace(*body.Name)
+		if name == "" {
+			retError(c, http.StatusBadRequest, "name cannot be empty")
+			return
+		}
+		clauses = append(clauses, "name=?")
+		args = append(args, name)
+	}
+	if body.Instructions != nil {
+		clauses = append(clauses, "instructions=?")
+		args = append(args, *body.Instructions)
+	}
+	if body.ModelProfileID != nil {
+		if *body.ModelProfileID != "" {
+			model, err := findModelById(ctx, *body.ModelProfileID)
+			if err != nil || model.Status != 1 {
+				retError(c, http.StatusBadRequest, "model profile is not available")
+				return
+			}
+		}
+		clauses = append(clauses, "model_profile_id=?")
+		args = append(args, *body.ModelProfileID)
+	}
+	if len(clauses) == 0 {
+		retNoContent(c)
+		return
+	}
+	args = append(args, agent.Id, userId)
+	finder := zorm.NewUpdateFinder(tableAgentsName).Append(
+		strings.Join(clauses, ",")+" WHERE id=? AND owner_user_id=?", args...)
+	if _, err := execUpdate(ctx, finder); err != nil {
+		retError(c, http.StatusInternalServerError, "update agent failed")
+		return
+	}
+	retNoContent(c)
+}
+
+// funcArchiveAgent 归档 Agent
+func funcArchiveAgent(ctx context.Context, c *app.RequestContext) {
+	finder := zorm.NewUpdateFinder(tableAgentsName).Append(
+		"status=0 WHERE id=? AND owner_user_id=?", c.Param("id"), currentUserId(c))
+	if _, err := execUpdate(ctx, finder); err != nil {
+		retError(c, http.StatusInternalServerError, "archive agent failed")
+		return
+	}
+	retNoContent(c)
+}
+
+// funcListKnowledgeBases 查询当前用户的知识库
+func funcListKnowledgeBases(ctx context.Context, c *app.RequestContext) {
+	finder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append(
+		"WHERE owner_user_id=? AND status=1 ORDER BY id", currentUserId(c))
+	knowledgeBases := make([]KnowledgeBase, 0)
+	if err := zorm.Query(ctx, finder, &knowledgeBases, nil); err != nil {
+		retError(c, http.StatusInternalServerError, "query knowledge bases failed")
+		return
+	}
+	data := make([]map[string]interface{}, 0, len(knowledgeBases))
+	for _, kb := range knowledgeBases {
+		data = append(data, knowledgeBaseResponse(kb))
+	}
+	retJson(c, http.StatusOK, data)
+}
+
+// knowledgeBaseResponse 知识库对外结构
+func knowledgeBaseResponse(kb KnowledgeBase) map[string]interface{} {
+	return map[string]interface{}{
+		"id":              kb.Id,
+		"name":            kb.Name,
+		"type":            kb.Type,
+		"agent_id":        kb.AgentId,
+		"conversation_id": kb.ConversationId,
+		"status":          kb.Status,
+	}
+}
+
+// funcCreateKnowledgeBase 创建知识库
+func funcCreateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	var body struct {
+		Name           string `json:"name"`
+		Type           string `json:"type"`
+		AgentID        string `json:"agent_id"`
+		ConversationID string `json:"conversation_id"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		retError(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		retError(c, http.StatusBadRequest, "name cannot be empty")
+		return
+	}
+	kbType := strings.TrimSpace(body.Type)
+	if kbType == "" {
+		kbType = "shared"
+	}
+	switch kbType {
+	case "shared":
+		if body.AgentID != "" || body.ConversationID != "" {
+			retError(c, http.StatusBadRequest, "shared knowledge base cannot reference agent or conversation")
+			return
+		}
+	case "agent":
+		if body.AgentID == "" || body.ConversationID != "" {
+			retError(c, http.StatusBadRequest, "agent knowledge base requires agent_id only")
+			return
+		}
+		if _, err := findAgentByIdForUser(ctx, body.AgentID, userId); err != nil {
+			retError(c, http.StatusBadRequest, "agent is not available")
+			return
+		}
+	case "conversation":
+		if body.AgentID == "" || body.ConversationID == "" {
+			retError(c, http.StatusBadRequest, "conversation knowledge base requires agent_id and conversation_id")
+			return
+		}
+		if _, err := findAgentByIdForUser(ctx, body.AgentID, userId); err != nil {
+			retError(c, http.StatusBadRequest, "agent is not available")
+			return
+		}
+		if _, err := findConversationForUser(ctx, body.ConversationID, body.AgentID, userId); err != nil {
+			retError(c, http.StatusBadRequest, "conversation is not available")
+			return
+		}
+	default:
+		retError(c, http.StatusBadRequest, "unsupported knowledge base type")
+		return
+	}
+
+	kbId := generateStringID()
+	if _, err := createKnowledgeBaseDirectory(userId, kbId); err != nil {
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "create knowledge base directory failed")
+		return
+	}
+	kb := KnowledgeBase{
+		Id:             kbId,
+		OwnerUserId:    userId,
+		Name:           name,
+		RootPath:       knowledgeBaseRootRelativePath(userId, kbId),
+		Status:         1,
+		Type:           kbType,
+		AgentId:        body.AgentID,
+		ConversationId: body.ConversationID,
+		Files:          KnowledgeFiles{},
+	}
+	if _, err := execInsert(ctx, &kb); err != nil {
+		removeKnowledgeBaseDirectory(userId, kbId)
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "create knowledge base failed")
+		return
+	}
+	retJson(c, http.StatusCreated, knowledgeBaseResponse(kb))
+}
+
+// funcUpdateKnowledgeBase 修改知识库名称
+func funcUpdateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		retError(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		retError(c, http.StatusBadRequest, "name cannot be empty")
+		return
+	}
+	finder := zorm.NewUpdateFinder(tableKnowledgeBasesName).Append(
+		"name=? WHERE id=? AND owner_user_id=?", name, c.Param("id"), currentUserId(c))
+	if _, err := execUpdate(ctx, finder); err != nil {
+		retError(c, http.StatusInternalServerError, "update knowledge base failed")
+		return
+	}
+	retNoContent(c)
+}
+
+// funcArchiveKnowledgeBase 归档知识库
+func funcArchiveKnowledgeBase(ctx context.Context, c *app.RequestContext) {
+	finder := zorm.NewUpdateFinder(tableKnowledgeBasesName).Append(
+		"status=0 WHERE id=? AND owner_user_id=?", c.Param("id"), currentUserId(c))
+	if _, err := execUpdate(ctx, finder); err != nil {
+		retError(c, http.StatusInternalServerError, "archive knowledge base failed")
+		return
+	}
+	retNoContent(c)
+}
+
+// funcListKnowledgeFiles 查询知识库文件
+func funcListKnowledgeFiles(ctx context.Context, c *app.RequestContext) {
+	kb, err := findKnowledgeBaseForUser(ctx, c.Param("id"), currentUserId(c))
+	if err != nil || kb.Status != 1 {
+		retError(c, http.StatusNotFound, "knowledge base not found")
+		return
+	}
+	retJson(c, http.StatusOK, kb.Files)
+}
+
+// funcUploadKnowledgeFile 上传知识库文件
+func funcUploadKnowledgeFile(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	kb, err := findKnowledgeBaseForUser(ctx, c.Param("id"), userId)
+	if err != nil || kb.Status != 1 {
+		retError(c, http.StatusNotFound, "knowledge base not found")
+		return
+	}
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		retError(c, http.StatusBadRequest, "file is required")
+		return
+	}
+	if fileHeader.Size > maxUploadFileSize {
+		retError(c, http.StatusBadRequest, "file cannot exceed 1MiB")
+		return
+	}
+	file, err := fileHeader.Open()
+	if err != nil {
+		retError(c, http.StatusBadRequest, "open upload file failed")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxUploadFileSize+1))
+	if err != nil {
+		retError(c, http.StatusBadRequest, "read upload file failed")
+		return
+	}
+	if len(data) > maxUploadFileSize {
+		retError(c, http.StatusBadRequest, "file cannot exceed 1MiB")
+		return
+	}
+	metadata, err := uploadKnowledgeFile(ctx, kb, userId, fileHeader.Filename, data)
+	if err != nil {
+		var kbErr *kbError
+		if errors.As(err, &kbErr) {
+			retError(c, kbErr.Status, kbErr.Message)
+			return
+		}
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "upload file failed")
+		return
+	}
+	retJson(c, http.StatusCreated, metadata)
+}
+
+// funcDownloadKnowledgeFile 下载知识库原件
+func funcDownloadKnowledgeFile(ctx context.Context, c *app.RequestContext) {
+	kb, err := findKnowledgeBaseForUser(ctx, c.Param("id"), currentUserId(c))
+	if err != nil || kb.Status != 1 {
+		retError(c, http.StatusNotFound, "knowledge base not found")
+		return
+	}
+	file, _, exists := findKnowledgeFile(kb, c.Param("file"))
+	if !exists {
+		retError(c, http.StatusNotFound, "file not found")
+		return
+	}
+	abs, err := knowledgeFileAbsolutePath(kb, file.RelativePath)
+	if err != nil || !pathExist(abs) {
+		retError(c, http.StatusNotFound, "file not found")
+		return
+	}
+	c.FileAttachment(abs, file.Name)
+}
+
+// funcDeleteKnowledgeFile 删除知识库文件
+func funcDeleteKnowledgeFile(ctx context.Context, c *app.RequestContext) {
+	kb, err := findKnowledgeBaseForUser(ctx, c.Param("id"), currentUserId(c))
+	if err != nil || kb.Status != 1 {
+		retError(c, http.StatusNotFound, "knowledge base not found")
+		return
+	}
+	if err := deleteKnowledgeFile(ctx, kb, c.Param("file")); err != nil {
+		if errors.Is(err, errResourceNotFound) {
+			retError(c, http.StatusNotFound, "file not found")
+			return
+		}
+		retError(c, http.StatusInternalServerError, "delete file failed")
+		return
+	}
+	retNoContent(c)
+}
+
+// funcAgentKnowledgeBases 查询 Agent 可用的知识库
+func funcAgentKnowledgeBases(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	result := make([]KnowledgeBase, 0)
+
+	agentFinder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append(
+		"WHERE owner_user_id=? AND status=1 AND type=? AND agent_id=? AND conversation_id=? ORDER BY id",
+		userId, "agent", agent.Id, "")
+	agentKnowledgeBases := make([]KnowledgeBase, 0)
+	if err := zorm.Query(ctx, agentFinder, &agentKnowledgeBases, nil); err != nil {
+		retError(c, http.StatusInternalServerError, "query knowledge bases failed")
+		return
+	}
+	result = append(result, agentKnowledgeBases...)
+
+	boundIds := make([]string, 0)
+	boundFinder := zorm.NewSelectFinder(tableAgentKnowledgeBasesName, "knowledge_base_id").Append(
+		"WHERE agent_id=? AND owner_user_id=? ORDER BY created_at, knowledge_base_id", agent.Id, userId)
+	if err := zorm.Query(ctx, boundFinder, &boundIds, nil); err != nil {
+		retError(c, http.StatusInternalServerError, "query knowledge bases failed")
+		return
+	}
+	for _, knowledgeBaseId := range boundIds {
+		kb, err := findKnowledgeBaseForUser(ctx, knowledgeBaseId, userId)
+		if err != nil || kb.Status != 1 || kb.Type != "shared" {
+			continue
+		}
+		result = append(result, kb)
+	}
+
+	data := make([]map[string]interface{}, 0, len(result))
+	for _, kb := range result {
+		data = append(data, map[string]interface{}{"id": kb.Id, "name": kb.Name})
+	}
+	retJson(c, http.StatusOK, data)
+}
+
+// funcBindKnowledgeBase 绑定共享知识库到 Agent,幂等
+func funcBindKnowledgeBase(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	kb, err := findKnowledgeBaseForUser(ctx, c.Param("kb"), userId)
+	if err != nil || kb.Status != 1 || kb.Type != "shared" {
+		retError(c, http.StatusBadRequest, "knowledge base is not available")
+		return
+	}
+	if agentKnowledgeBaseExists(ctx, agent.Id, kb.Id, userId) {
+		retNoContent(c)
+		return
+	}
+	link := AgentKnowledgeBase{
+		AgentId:         agent.Id,
+		KnowledgeBaseId: kb.Id,
+		OwnerUserId:     userId,
+		CreatedAt:       nowDBTime(),
+	}
+	if _, err := execInsert(ctx, &link); err != nil {
+		// 并发重复绑定由唯一约束保证,重复时同样返回 204
+		if agentKnowledgeBaseExists(ctx, agent.Id, kb.Id, userId) {
+			retNoContent(c)
+			return
+		}
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "bind knowledge base failed")
+		return
+	}
+	retNoContent(c)
+}
+
+// funcUnbindKnowledgeBase 解绑共享知识库
+func funcUnbindKnowledgeBase(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	finder := zorm.NewDeleteFinder(tableAgentKnowledgeBasesName).Append(
+		"WHERE agent_id=? AND knowledge_base_id=? AND owner_user_id=?", agent.Id, c.Param("kb"), userId)
+	if _, err := execUpdate(ctx, finder); err != nil {
+		retError(c, http.StatusInternalServerError, "unbind knowledge base failed")
+		return
+	}
+	retNoContent(c)
+}
+
+// agentKnowledgeBaseExists 判断绑定是否存在
+func agentKnowledgeBaseExists(ctx context.Context, agentId string, knowledgeBaseId string, userId string) bool {
+	finder := zorm.NewSelectFinder(tableAgentKnowledgeBasesName, "count(*)").Append(
+		"WHERE agent_id=? AND knowledge_base_id=? AND owner_user_id=?", agentId, knowledgeBaseId, userId)
+	count := 0
+	if _, err := zorm.QueryRow(ctx, finder, &count); err != nil {
+		return false
+	}
+	return count > 0
+}
+
+// funcListConversations 查询会话
+func funcListConversations(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	finder := zorm.NewSelectFinder(tableConversationsName).Append(
+		"WHERE agent_id=? AND user_id=? AND status=1 ORDER BY id", agent.Id, userId)
+	conversations := make([]Conversation, 0)
+	if err := zorm.Query(ctx, finder, &conversations, nil); err != nil {
+		retError(c, http.StatusInternalServerError, "query conversations failed")
+		return
+	}
+	data := make([]map[string]interface{}, 0, len(conversations))
+	for _, conversation := range conversations {
+		data = append(data, map[string]interface{}{"id": conversation.Id, "title": conversation.Title})
+	}
+	retJson(c, http.StatusOK, data)
+}
+
+// funcCreateConversation 创建会话
+func funcCreateConversation(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentByIdForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		retError(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	title := strings.TrimSpace(body.Title)
+	if title == "" {
+		retError(c, http.StatusBadRequest, "title cannot be empty")
+		return
+	}
+	conversation := Conversation{
+		Id:      generateStringID(),
+		AgentId: agent.Id,
+		UserId:  userId,
+		Title:   title,
+		Status:  1,
+	}
+	if _, err := execInsert(ctx, &conversation); err != nil {
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "create conversation failed")
+		return
+	}
+	retJson(c, http.StatusCreated, map[string]interface{}{"id": conversation.Id, "title": conversation.Title})
+}
+
+// funcConversationMessages 查询会话消息
+func funcConversationMessages(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	conversation, err := findConversationForUser(ctx, c.Param("conversation"), agent.Id, userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "conversation not found")
+		return
+	}
+	finder := zorm.NewSelectFinder(tableMessagesName).Append(
+		"WHERE conversation_id=? ORDER BY created_at, id", conversation.Id)
+	messages := make([]Message, 0)
+	if err := zorm.Query(ctx, finder, &messages, nil); err != nil {
+		retError(c, http.StatusInternalServerError, "query messages failed")
+		return
+	}
+	data := make([]map[string]interface{}, 0, len(messages))
+	for _, message := range messages {
+		data = append(data, map[string]interface{}{
+			"id":         message.Id,
+			"role":       message.Role,
+			"content":    message.Content,
+			"created_at": message.CreatedAt,
+		})
+	}
+	retJson(c, http.StatusOK, data)
+}
+
+// funcConversationKnowledgeBases 查询会话专属知识库
+func funcConversationKnowledgeBases(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	conversation, err := findConversationForUser(ctx, c.Param("conversation"), agent.Id, userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "conversation not found")
+		return
+	}
+	finder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append(
+		"WHERE owner_user_id=? AND status=1 AND type=? AND agent_id=? AND conversation_id=? ORDER BY id",
+		userId, "conversation", agent.Id, conversation.Id)
+	knowledgeBases := make([]KnowledgeBase, 0)
+	if err := zorm.Query(ctx, finder, &knowledgeBases, nil); err != nil {
+		retError(c, http.StatusInternalServerError, "query knowledge bases failed")
+		return
+	}
+	data := make([]map[string]interface{}, 0, len(knowledgeBases))
+	for _, kb := range knowledgeBases {
+		data = append(data, map[string]interface{}{"id": kb.Id, "name": kb.Name})
+	}
+	retJson(c, http.StatusOK, data)
+}
+
+// funcListApiKeys 查询 API Key
+func funcListApiKeys(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	finder := zorm.NewSelectFinder(tableApiKeysName).Append(
+		"WHERE user_id=? ORDER BY created_at, id", userId)
+	apiKeys := make([]ApiKey, 0)
+	if err := zorm.Query(ctx, finder, &apiKeys, nil); err != nil {
+		retError(c, http.StatusInternalServerError, "query api keys failed")
+		return
+	}
+	data := make([]map[string]interface{}, 0, len(apiKeys))
+	for _, apiKey := range apiKeys {
+		data = append(data, map[string]interface{}{
+			"id":           apiKey.Id,
+			"name":         apiKey.Name,
+			"last_used_at": apiKey.LastUsedAt,
+			"expires_at":   apiKey.ExpiresAt,
+			"revoked_at":   apiKey.RevokedAt,
+			"created_at":   apiKey.CreatedAt,
+		})
+	}
+	retJson(c, http.StatusOK, data)
+}
+
+// funcCreateApiKey 创建 API Key,明文只返回一次
+func funcCreateApiKey(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		retError(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		retError(c, http.StatusBadRequest, "name cannot be empty")
+		return
+	}
+	plainKey, err := newApiKeyPlaintext()
+	if err != nil {
+		retError(c, http.StatusInternalServerError, "generate api key failed")
+		return
+	}
+	apiKey := ApiKey{
+		Id:        generateStringID(),
+		UserId:    userId,
+		KeyHash:   sha256Hex(plainKey),
+		Name:      name,
+		CreatedAt: nowDBTime(),
+	}
+	if _, err := execInsert(ctx, &apiKey); err != nil {
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "create api key failed")
+		return
+	}
+	retJson(c, http.StatusCreated, map[string]interface{}{"id": apiKey.Id, "key": plainKey})
+}
+
+// funcRevokeApiKey 撤销 API Key
+func funcRevokeApiKey(ctx context.Context, c *app.RequestContext) {
+	finder := zorm.NewUpdateFinder(tableApiKeysName).Append(
+		"revoked_at=? WHERE id=? AND user_id=?", string(nowDBTime()), c.Param("id"), currentUserId(c))
+	if _, err := execUpdate(ctx, finder); err != nil {
+		retError(c, http.StatusInternalServerError, "revoke api key failed")
+		return
+	}
+	retNoContent(c)
+}

@@ -18,655 +18,558 @@
 package main
 
 import (
+	"database/sql/driver"
+	"encoding/json"
+	"fmt"
+	"time"
+
 	"gitee.com/chunanyong/zorm"
 )
 
-// Config 配置表
-type Config struct {
-	// 引入默认的struct,隔离IEntityStruct的方法改动
+// 数据库表名称,统一在实体文件中定义,查询和写入统一引用这些常量
+const (
+	// users 用户表
+	tableUsersName = "users"
+	// api_keys 应用 API Key 表
+	tableApiKeysName = "api_keys"
+	// models 模型预设表
+	tableModelsName = "models"
+	// settings 全局设置表,固定单行 id=1
+	tableSettingsName = "settings"
+	// agents 智能体表
+	tableAgentsName = "agents"
+	// knowledge_bases 知识库表
+	tableKnowledgeBasesName = "knowledge_bases"
+	// agent_knowledge_bases Agent 与共享知识库关联表
+	tableAgentKnowledgeBasesName = "agent_knowledge_bases"
+	// conversations 会话表
+	tableConversationsName = "conversations"
+	// messages 消息表
+	tableMessagesName = "messages"
+	// agent_runs 任务队列表
+	tableAgentRunsName = "agent_runs"
+)
+
+// DBTime 数据库时间字段,SQLite 使用文本,PostgreSQL 使用时间戳
+// DBTime 兼容两种驱动的读取
+type DBTime string
+
+// Value 实现 driver.Valuer 接口
+func (t DBTime) Value() (driver.Value, error) {
+	return string(t), nil
+}
+
+// Scan 实现 sql.Scanner 接口
+func (t *DBTime) Scan(value interface{}) error {
+	if value == nil {
+		*t = ""
+		return nil
+	}
+	switch v := value.(type) {
+	case time.Time:
+		*t = DBTime(v.Format("2006-01-02 15:04:05.000000"))
+	case []byte:
+		*t = DBTime(string(v))
+	case string:
+		*t = DBTime(v)
+	default:
+		return fmt.Errorf("DBTime: unsupported type %T", value)
+	}
+	return nil
+}
+
+// User 用户表
+type User struct {
 	zorm.EntityStruct
 
-	// ID 主键
-	Id string `column:"id" json:"id,omitempty"`
+	// Id 主键
+	Id string `column:"id" json:"id"`
 
-	// BasePath 根路径,默认/
-	BasePath string `column:"base_path" json:"basePath,omitempty"`
+	// Email 登录邮箱
+	Email string `column:"email" json:"email"`
 
-	// JwtSecret jwt加密密钥
-	JwtSecret string `column:"jwt_secret" json:"jwtSecret,omitempty"`
+	// PasswordHash Argon2id 密码哈希
+	PasswordHash string `column:"password_hash" json:"-"`
 
-	// JwttokenKey jwt加密密钥
-	JwttokenKey string `column:"jwt_token_key" json:"jwttokenKey,omitempty"`
-
-	// ServerPort 服务器端口
-	ServerPort string `column:"server_port" json:"serverPort,omitempty"`
-
-	// Timeout 超时时间,单位秒
-	Timeout int `column:"timeout" json:"timeout,omitempty"`
-
-	// MaxRequestBodySize 最大请求
-	MaxRequestBodySize int `column:"max_request_body_size" json:"maxRequestBodySize,omitempty"`
-
-	// Locale 语言包
-	Locale string `column:"locale" json:"locale,omitempty"`
-
-	// Proxy 代理,用于翻墙 格式: http://127.0.0.1:8090
-	Proxy string `column:"proxy" json:"proxy,omitempty"`
-
-	// AIBaseURL AI平台base_url
-	AIBaseURL string `column:"ai_base_url" json:"aiBaseURL,omitempty"`
-
-	// AIAPIkey AI平台api_key
-	AIAPIkey string `column:"ai_api_key" json:"aiAPIKey,omitempty"`
-
-	// LLMModel 默认的LLM模型
-	LLMModel string `column:"llm_model" json:"llmModel,omitempty"`
-
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
-
-	// UpdateTime 更新时间
-	UpdateTime string `column:"update_time" json:"updateTime,omitempty"`
-
-	// CreateUser 创建人,初始化 system
-	CreateUser string `column:"create_user" json:"createUser,omitempty"`
-
-	// SortNo 排序
-	SortNo int `column:"sortno" json:"sortno,omitempty"`
+	// SystemRole 系统角色: admin 或 user
+	SystemRole string `column:"system_role" json:"system_role"`
 
 	// Status 状态 禁用(0),可用(1)
-	Status int `column:"status" json:"status,omitempty"`
+	Status int `column:"status" json:"status"`
+
+	// CreatedAt 创建时间
+	CreatedAt DBTime `column:"created_at" json:"created_at"`
 }
 
 // GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Config) GetTableName() string {
-	return tableConfigName
+func (entity *User) GetTableName() string {
+	return tableUsersName
 }
 
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Config) GetPKColumnName() string {
+// GetPKColumnName 获取主键字段名
+func (entity *User) GetPKColumnName() string {
 	return "id"
 }
 
-// KnowledgeBase 知识库
-type KnowledgeBase struct {
-	// 引入默认的struct,隔离IEntityStruct的方法改动
+// ApiKey 应用 API Key
+type ApiKey struct {
 	zorm.EntityStruct
 
-	// ID
-	Id string `column:"id" json:"id,omitempty"`
+	// Id 主键
+	Id string `column:"id" json:"id"`
+
+	// UserId 所属用户
+	UserId string `column:"user_id" json:"user_id"`
+
+	// KeyHash 明文 Key 的 SHA-256 哈希
+	KeyHash string `column:"key_hash" json:"-"`
 
 	// Name 名称
-	Name string `column:"name" json:"name,omitempty"`
+	Name string `column:"name" json:"name"`
 
-	// Pid 父级ID
-	Pid string `column:"pid" json:"pid,omitempty"`
+	// LastUsedAt 最近使用时间
+	LastUsedAt DBTime `column:"last_used_at" json:"last_used_at"`
 
-	// KnowledgeBaseType 知识库类型
-	KnowledgeBaseType int `column:"knowledge_base_type" json:"knowledgeBaseType,omitempty"`
+	// ExpiresAt 过期时间,空字符串表示不过期
+	ExpiresAt DBTime `column:"expires_at" json:"expires_at"`
 
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
+	// RevokedAt 撤销时间,空字符串表示未撤销
+	RevokedAt DBTime `column:"revoked_at" json:"revoked_at"`
 
-	// UpdateTime 更新时间
-	UpdateTime string `column:"update_time" json:"updateTime,omitempty"`
+	// CreatedAt 创建时间
+	CreatedAt DBTime `column:"created_at" json:"created_at"`
+}
 
-	// CreateUser 创建人,初始化 system
-	CreateUser string `column:"create_user" json:"createUser,omitempty"`
+// GetTableName 获取表名称
+func (entity *ApiKey) GetTableName() string {
+	return tableApiKeysName
+}
 
-	// SortNo 排序
-	SortNo int `column:"sortno" json:"sortno,omitempty"`
+// GetPKColumnName 获取主键字段名
+func (entity *ApiKey) GetPKColumnName() string {
+	return "id"
+}
+
+// Model 模型预设
+type Model struct {
+	zorm.EntityStruct
+
+	// Id 主键
+	Id string `column:"id" json:"id"`
+
+	// Name 展示名称
+	Name string `column:"name" json:"name"`
+
+	// ModelName 模型名称
+	ModelName string `column:"model_name" json:"model"`
+
+	// BaseUrl 模型服务基址
+	BaseUrl string `column:"base_url" json:"base_url,omitempty"`
+
+	// ApiKey 上游模型 API Key
+	ApiKey string `column:"api_key" json:"-"`
+
+	// ReasoningEffort 推理强度
+	ReasoningEffort string `column:"reasoning_effort" json:"reasoning_effort"`
+
+	// ServiceTier 服务档位
+	ServiceTier string `column:"service_tier" json:"service_tier"`
 
 	// Status 状态 禁用(0),可用(1)
-	Status int `column:"status" json:"status,omitempty"`
-
-	Leaf []*KnowledgeBase `json:"leaf,omitempty"`
+	Status int `column:"status" json:"status"`
 }
 
 // GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *KnowledgeBase) GetTableName() string {
-	return tableKnowledgeBaseName
+func (entity *Model) GetTableName() string {
+	return tableModelsName
 }
 
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *KnowledgeBase) GetPKColumnName() string {
+// GetPKColumnName 获取主键字段名
+func (entity *Model) GetPKColumnName() string {
 	return "id"
 }
 
-// Document 文档
-type Document struct {
-
-	// 引入默认的struct,隔离IEntityStruct的方法改动
+// Setting 全局设置
+type Setting struct {
 	zorm.EntityStruct
 
-	// ID
-	Id string `column:"id" json:"id,omitempty"`
+	// Id 固定为 1
+	Id string `column:"id" json:"id"`
 
-	// Name 文章标题
-	Name string `column:"name" json:"name,omitempty"`
+	// ServerPort Hertz 监听地址
+	ServerPort string `column:"server_port" json:"server_port"`
 
-	// KnowledgeBaseID 知识库ID
-	KnowledgeBaseID string `column:"knowledge_base_id" json:"knowledgeBaseID,omitempty"`
+	// Timeout Codex 回合执行超时,单位秒
+	Timeout int `column:"timeout" json:"timeout"`
 
-	// KnowledgeBaseName 知识库
-	KnowledgeBaseName string `column:"knowledge_base_name" json:"knowledgeBaseName,omitempty"`
+	// JwttokenKey JWT 存储预留字段
+	JwttokenKey string `column:"jwttoken_key" json:"jwttoken_key"`
 
-	// Toc 目录
-	Toc string `column:"toc" json:"toc,omitempty"`
+	// JwtSecret JWT 签发密钥
+	JwtSecret string `column:"jwt_secret" json:"-"`
 
-	// Summary 摘要
-	Summary string `column:"summary" json:"summary,omitempty"`
+	// BasePath 页面、静态资源和 API 路由前缀
+	BasePath string `column:"base_path" json:"base_path"`
 
-	// Markdown Markdown内容
-	Markdown string `column:"markdown" json:"markdown,omitempty"`
+	// Proxy 存储预留字段
+	Proxy string `column:"proxy" json:"proxy"`
 
-	// FilePath 上传的文件路径
-	FilePath string `column:"file_path" json:"filePath,omitempty"`
+	// MaxRequestBodySize Hertz 请求体上限
+	MaxRequestBodySize int `column:"max_request_body_size" json:"max_request_body_size"`
 
-	// FileSize 上传的文件大小,单位k
-	FileSize int `column:"file_size" json:"fileSize,omitempty"`
+	// CodexExecutable App Server 可执行文件路径
+	CodexExecutable string `column:"codex_executable" json:"codex_executable"`
 
-	// FileExt 文档后缀
-	FileExt string `column:"file_ext" json:"fileExt,omitempty"`
+	// CodexStandalone 是否独立版 App Server
+	CodexStandalone bool `column:"codex_standalone" json:"codex_standalone"`
 
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
+	// Markitdown Office 转换程序
+	Markitdown string `column:"markitdown" json:"markitdown"`
 
-	// UpdateTime 更新时间
-	UpdateTime string `column:"update_time" json:"updateTime,omitempty"`
+	// AppServerVersion App Server 版本
+	AppServerVersion string `column:"app_server_version" json:"app_server_version"`
 
-	// CreateUser 创建人,初始化 system
-	CreateUser string `column:"create_user" json:"createUser,omitempty"`
+	// CodexHome Codex 数据目录
+	CodexHome string `column:"codex_home" json:"codex_home"`
 
-	// SortNo 排序
-	SortNo int `column:"sortno" json:"sortno,omitempty"`
+	// DefaultModelId 全局默认模型
+	DefaultModelId string `column:"default_model_id" json:"default_model_id"`
 
-	// Status 状态 禁用(0),可用(1),处理中(2),处理失败(3)
-	Status int `column:"status" json:"status,omitempty"`
+	// ApprovalPolicy 审批策略,后端固定为 never
+	ApprovalPolicy string `column:"approval_policy" json:"approval_policy"`
+
+	// SandboxPolicy 沙箱策略,后端固定为 read-only
+	SandboxPolicy string `column:"sandbox_policy" json:"sandbox_policy"`
+
+	// ProviderConfigRef Provider 配置引用,存储预留字段
+	ProviderConfigRef string `column:"provider_config_ref" json:"provider_config_ref"`
 }
 
 // GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Document) GetTableName() string {
-	return tableDocumentName
+func (entity *Setting) GetTableName() string {
+	return tableSettingsName
 }
 
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Document) GetPKColumnName() string {
-	return "id"
-}
-
-// DocumentTOC 生成文档TOC目录
-type DocumentTOC struct {
-	// ID
-	Id    string         `column:"id" json:"id,omitempty"`
-	Title string         `column:"title" json:"title,omitempty"` // 标题
-	Nodes []*DocumentTOC `json:"nodes,omitempty"`                // 子节点
-}
-
-// DocumentChunk 文档分块
-type DocumentChunk struct {
-
-	// 引入默认的struct,隔离IEntityStruct的方法改动
-	zorm.EntityStruct
-
-	// ID
-	Id string `column:"id" json:"id,omitempty"`
-
-	// DocumentID 文档ID
-	DocumentID string `column:"document_id" json:"documentID,omitempty"`
-
-	// KnowledgeBaseID 知识库ID
-	KnowledgeBaseID string `column:"knowledge_base_id" json:"knowledgeBaseID,omitempty"`
-
-	Title    string `column:"title" json:"title,omitempty"`        // 标题
-	ParentID string `column:"parent_id" json:"parentID,omitempty"` // 上级ID
-	PreID    string `column:"pre_id" json:"preID,omitempty"`       // 上一个节点ID
-	NextID   string `column:"next_id" json:"nextID,omitempty"`     // 下一个节点ID
-	Level    int    `column:"level" json:"level,omitempty"`        // 标题级别
-
-	// Markdown Markdown内容
-	Markdown string `column:"markdown" json:"markdown,omitempty"`
-
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
-
-	// UpdateTime 更新时间
-	UpdateTime string `column:"update_time" json:"updateTime,omitempty"`
-
-	// CreateUser 创建人,初始化 system
-	CreateUser string `column:"create_user" json:"createUser,omitempty"`
-
-	// SortNo 排序
-	SortNo int `column:"sortno" json:"sortno,omitempty"`
-
-	// Status 状态 禁用(0),可用(1),处理中(2),处理失败(3)
-	Status int `column:"status" json:"status,omitempty"`
-
-	//----------数据库字段结束-----------//
-	// Embedding markdown向量化二进制
-	Embedding []byte `json:"embedding,omitempty"`
-	// RowID 默认的rowid字段
-	RowID int `json:"rowID,omitempty"`
-	// Score 向量表的score匹配分数
-	Score float32 `json:"score,omitempty"`
-
-	Nodes []*DocumentChunk `json:"nodes,omitempty"` // 子节点
-}
-
-// GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *DocumentChunk) GetTableName() string {
-	return tableDocumentChunkName
-}
-
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *DocumentChunk) GetPKColumnName() string {
-	return "id"
-}
-
-// VecDocumentChunk 向量化的数据表
-type VecDocumentChunk struct {
-
-	// 引入默认的struct,隔离IEntityStruct的方法改动
-	zorm.EntityStruct
-
-	// ID
-	Id string `column:"id" json:"id,omitempty"`
-
-	// DocumentID 文档ID
-	DocumentID string `column:"document_id" json:"documentID,omitempty"`
-
-	// KnowledgeBaseID 知识库ID
-	KnowledgeBaseID string `column:"knowledge_base_id" json:"knowledgeBaseID,omitempty"`
-
-	// Markdown Markdown内容
-	Markdown string `json:"markdown,omitempty"`
-
-	// Embedding markdown向量化二进制
-	Embedding []byte `column:"embedding" json:"embedding,omitempty"`
-
-	// SortNo 排序
-	SortNo int `column:"sortno" json:"sortno,omitempty"`
-
-	// Status 状态 禁用(0),可用(1),处理中(2),处理失败(3)
-	Status int `column:"status" json:"status,omitempty"`
-
-	// RowID 默认的rowid字段
-	RowID int `json:"rowID,omitempty"`
-	// Score 向量表的score匹配分数
-	Score float32 `json:"score,omitempty"`
-}
-
-// GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *VecDocumentChunk) GetTableName() string {
-	return tableVecDocumentChunkName
-}
-
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *VecDocumentChunk) GetPKColumnName() string {
-	return "id"
-}
-
-// Component 组件表
-type Component struct {
-
-	// 引入默认的struct,隔离IEntityStruct的方法改动
-	zorm.EntityStruct
-
-	// Id 组件ID,可以根据ID获取声明的公共组件,也可以是自定义组件
-	Id string `column:"id" json:"id,omitempty"`
-
-	// ComponentType 组件类型,和componentTypeMap关联
-	ComponentType string `column:"component_type" json:"componentType,omitempty"`
-
-	// Parameter 参数,json格式字符串.如果有值,必须是完整的参数,为空可用只保留id,从map中获取
-	Parameter string `column:"parameter" json:"parameter,omitempty"`
-
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
-
-	// UpdateTime 更新时间
-	UpdateTime string `column:"update_time" json:"updateTime,omitempty"`
-
-	// CreateUser 创建人,初始化 system
-	CreateUser string `column:"create_user" json:"createUser,omitempty"`
-
-	// SortNo 排序
-	SortNo int `column:"sortno" json:"sortno,omitempty"`
-
-	// Status 状态 禁用(0),可用(1)
-	Status int `column:"status" json:"status,omitempty"`
-}
-
-// GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Component) GetTableName() string {
-	return tableComponentName
-}
-
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Component) GetPKColumnName() string {
+// GetPKColumnName 获取主键字段名
+func (entity *Setting) GetPKColumnName() string {
 	return "id"
 }
 
 // Agent 智能体
 type Agent struct {
-
-	// 引入默认的struct,隔离IEntityStruct的方法改动
 	zorm.EntityStruct
 
-	// ID
-	Id string `column:"id" json:"id,omitempty"`
+	// Id 主键
+	Id string `column:"id" json:"id"`
 
-	// Name 智能体名称
-	Name string `column:"name" json:"name,omitempty"`
+	// OwnerUserId 所属用户
+	OwnerUserId string `column:"owner_user_id" json:"owner_user_id"`
 
-	// KnowledgeBaseID 知识库ID
-	KnowledgeBaseID string `column:"knowledge_base_id" json:"knowledgeBaseID,omitempty"`
+	// Name 名称
+	Name string `column:"name" json:"name"`
 
-	// PipelineID 流水线ID
-	PipelineID string `column:"pipeline_id" json:"pipelineID,omitempty"`
+	// Instructions 指令
+	Instructions string `column:"instructions" json:"instructions"`
 
-	// DefaultReply 默认回复
-	DefaultReply string `column:"default_reply" json:"defaultReply,omitempty"`
+	// RootPath 工作目录,相对于 minragdatadir
+	RootPath string `column:"root_path" json:"root_path"`
 
-	// AgentType 智能体类型
-	AgentType int `column:"agent_type" json:"agentType,omitempty"`
+	// ModelProfileId 模型预设,空字符串表示使用全局默认模型
+	ModelProfileId string `column:"model_profile_id" json:"model_profile_id"`
 
-	// AgentPrompt 智能体的提示词
-	AgentPrompt string `column:"agent_prompt" json:"agentPrompt,omitempty"`
-
-	// Avatar 头像
-	Avatar string `column:"avatar" json:"avatar,omitempty"`
-
-	// Welcome 欢迎语
-	Welcome string `column:"welcome" json:"welcome,omitempty"`
-
-	// Tools tools调用的函数名称
-	Tools string `column:"tools" json:"tools,omitempty"`
-
-	// MemoryLength 上下文记忆的长度
-	MemoryLength int `column:"memory_length" json:"memoryLength,omitempty"`
-
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
-
-	// UpdateTime 更新时间
-	UpdateTime string `column:"update_time" json:"updateTime,omitempty"`
-
-	// CreateUser 创建人,初始化 system
-	CreateUser string `column:"create_user" json:"createUser,omitempty"`
-
-	// SortNo 排序
-	SortNo int `column:"sortno" json:"sortno,omitempty"`
-
-	// Status 状态 禁用(0),可用(1)
-	Status int `column:"status" json:"status,omitempty"`
+	// Status 状态 禁用/归档(0),活跃(1)
+	Status int `column:"status" json:"status"`
 }
 
 // GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
 func (entity *Agent) GetTableName() string {
-	return tableAgentName
+	return tableAgentsName
 }
 
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
+// GetPKColumnName 获取主键字段名
 func (entity *Agent) GetPKColumnName() string {
 	return "id"
 }
 
-// Conversation 聊天室
-type Conversation struct {
+// KnowledgeFile 知识库文件元数据,存储于 knowledge_bases.files JSON 数组
+type KnowledgeFile struct {
+	// Id 文件 ID
+	Id string `json:"id"`
 
-	// 引入默认的struct,隔离IEntityStruct的方法改动
+	// Name 逻辑文件名,用于展示和下载
+	Name string `json:"name"`
+
+	// RelativePath 原件相对路径
+	RelativePath string `json:"relative_path"`
+
+	// ConvertedPath 转换后的 Markdown 相对路径
+	ConvertedPath string `json:"converted_path"`
+
+	// ContentHash 内容 SHA-256
+	ContentHash string `json:"content_hash"`
+
+	// Size 原件大小
+	Size int64 `json:"size"`
+
+	// MediaType 媒体类型
+	MediaType string `json:"media_type"`
+
+	// ConversionStatus 转换状态
+	ConversionStatus string `json:"conversion_status"`
+
+	// ConverterVersion 转换器版本
+	ConverterVersion string `json:"converter_version"`
+
+	// ConversionError 转换错误
+	ConversionError string `json:"conversion_error"`
+
+	// UploadedBy 上传用户
+	UploadedBy string `json:"uploaded_by"`
+
+	// CreatedAt 创建时间
+	CreatedAt DBTime `json:"created_at"`
+
+	// UpdatedAt 更新时间
+	UpdatedAt DBTime `json:"updated_at"`
+}
+
+// KnowledgeFiles 知识库文件集合,实现 driver.Valuer 和 sql.Scanner
+// 使用结构体包装而不是切片,避免 zorm 把切片展开为 IN 参数
+type KnowledgeFiles struct {
+	Items []KnowledgeFile
+}
+
+// Value 实现 driver.Valuer 接口
+func (files KnowledgeFiles) Value() (driver.Value, error) {
+	items := files.Items
+	if items == nil {
+		items = []KnowledgeFile{}
+	}
+	b, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	return string(b), nil
+}
+
+// Scan 实现 sql.Scanner 接口
+func (files *KnowledgeFiles) Scan(value interface{}) error {
+	var data []byte
+	switch v := value.(type) {
+	case nil:
+		files.Items = []KnowledgeFile{}
+		return nil
+	case []byte:
+		data = v
+	case string:
+		data = []byte(v)
+	default:
+		return fmt.Errorf("KnowledgeFiles: unsupported type %T", value)
+	}
+	if len(data) == 0 {
+		data = []byte("[]")
+	}
+	files.Items = make([]KnowledgeFile, 0)
+	return json.Unmarshal(data, &files.Items)
+}
+
+// MarshalJSON 保证空集合输出 JSON 数组
+func (files KnowledgeFiles) MarshalJSON() ([]byte, error) {
+	items := files.Items
+	if items == nil {
+		items = []KnowledgeFile{}
+	}
+	return json.Marshal(items)
+}
+
+// UnmarshalJSON 解析 JSON 数组
+func (files *KnowledgeFiles) UnmarshalJSON(data []byte) error {
+	files.Items = make([]KnowledgeFile, 0)
+	return json.Unmarshal(data, &files.Items)
+}
+
+// KnowledgeBase 知识库
+type KnowledgeBase struct {
 	zorm.EntityStruct
 
-	// ID
-	Id string `column:"id" json:"id,omitempty"`
+	// Id 主键
+	Id string `column:"id" json:"id"`
 
-	// ConversationID 聊天室名称
-	Name string `column:"name" json:"name,omitempty"`
+	// OwnerUserId 所属用户
+	OwnerUserId string `column:"owner_user_id" json:"owner_user_id"`
 
-	// AgentID 智能体ID
-	AgentID string `column:"agent_id" json:"agentID,omitempty"`
+	// Name 名称
+	Name string `column:"name" json:"name"`
 
-	// KnowledgeBaseID 知识库ID
-	KnowledgeBaseID string `column:"knowledge_base_id" json:"knowledgeBaseID,omitempty"`
+	// RootPath 文件目录,相对于 minragdatadir
+	RootPath string `column:"root_path" json:"root_path"`
 
-	// PipelineID 流水线ID
-	PipelineID string `column:"pipeline_id" json:"pipelineID,omitempty"`
+	// Status 状态 禁用/归档(0),活跃(1)
+	Status int `column:"status" json:"status"`
 
-	// UserID 用户ID
-	UserID string `column:"user_id" json:"userID,omitempty"`
+	// Type 归属类型: shared, agent, conversation
+	Type string `column:"type" json:"type"`
 
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
+	// AgentId 所属 Agent
+	AgentId string `column:"agent_id" json:"agent_id"`
+
+	// ConversationId 所属会话
+	ConversationId string `column:"conversation_id" json:"conversation_id"`
+
+	// Files 文件元数据
+	Files KnowledgeFiles `column:"files" json:"files"`
 }
 
 // GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Conversation) GetTableName() string {
-	return tableConversationName
+func (entity *KnowledgeBase) GetTableName() string {
+	return tableKnowledgeBasesName
 }
 
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
+// GetPKColumnName 获取主键字段名
+func (entity *KnowledgeBase) GetPKColumnName() string {
+	return "id"
+}
+
+// AgentKnowledgeBase Agent 与共享知识库的关联
+type AgentKnowledgeBase struct {
+	zorm.EntityStruct
+
+	// AgentId Agent ID
+	AgentId string `column:"agent_id" json:"agent_id"`
+
+	// KnowledgeBaseId 知识库 ID
+	KnowledgeBaseId string `column:"knowledge_base_id" json:"knowledge_base_id"`
+
+	// OwnerUserId 所有者
+	OwnerUserId string `column:"owner_user_id" json:"owner_user_id"`
+
+	// CreatedAt 创建时间
+	CreatedAt DBTime `column:"created_at" json:"created_at"`
+}
+
+// GetTableName 获取表名称
+func (entity *AgentKnowledgeBase) GetTableName() string {
+	return tableAgentKnowledgeBasesName
+}
+
+// GetPKColumnName 复合主键由业务控制,返回空字符串
+func (entity *AgentKnowledgeBase) GetPKColumnName() string {
+	return ""
+}
+
+// Conversation 会话
+type Conversation struct {
+	zorm.EntityStruct
+
+	// Id 主键
+	Id string `column:"id" json:"id"`
+
+	// AgentId 所属 Agent
+	AgentId string `column:"agent_id" json:"agent_id"`
+
+	// UserId 所属用户
+	UserId string `column:"user_id" json:"user_id"`
+
+	// AppServerThreadId App Server 线程 ID
+	AppServerThreadId string `column:"app_server_thread_id" json:"app_server_thread_id"`
+
+	// Title 标题
+	Title string `column:"title" json:"title"`
+
+	// Status 状态 禁用(0),可用(1)
+	Status int `column:"status" json:"status"`
+}
+
+// GetTableName 获取表名称
+func (entity *Conversation) GetTableName() string {
+	return tableConversationsName
+}
+
+// GetPKColumnName 获取主键字段名
 func (entity *Conversation) GetPKColumnName() string {
 	return "id"
 }
 
-// MessageLog 消息日志
-type MessageLog struct {
-
-	// 引入默认的struct,隔离IEntityStruct的方法改动
-	zorm.EntityStruct
-
-	// ID
-	Id string `column:"id" json:"id,omitempty"`
-
-	// AgentID 智能体ID
-	AgentID string `column:"agent_id" json:"agentID,omitempty"`
-
-	// ConversationID 聊天室ID
-	ConversationID string `column:"conversation_id" json:"conversationID,omitempty"`
-
-	// KnowledgeBaseID 知识库ID
-	KnowledgeBaseID string `column:"knowledge_base_id" json:"knowledgeBaseID,omitempty"`
-
-	// PipelineID 流水线ID
-	PipelineID string `column:"pipeline_id" json:"pipelineID,omitempty"`
-
-	// UserMessage 用户发送的消息
-	UserMessage string `column:"user_message" json:"userMessage,omitempty"`
-
-	// AIMessage AI发送的信息
-	AIMessage string `column:"ai_message" json:"aiMessage,omitempty"`
-
-	// UserID 用户ID
-	UserID string `column:"user_id" json:"userID,omitempty"`
-
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
-}
-
-// GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *MessageLog) GetTableName() string {
-	return tableMessageLogName
-}
-
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *MessageLog) GetPKColumnName() string {
-	return "id"
-}
-
-// Site 站点信息
-type Site struct {
-	// 引入默认的struct,隔离IEntityStruct的方法改动
-	zorm.EntityStruct
-
-	// ID 主键
-	Id string `column:"id" json:"id"`
-
-	// Title 标题
-	Title string `column:"title" json:"title,omitempty"`
-
-	// Name 名称
-	Name string `column:"name" json:"name,omitempty"`
-
-	// Domain 域名
-	Domain string `column:"domain" json:"domain,omitempty"`
-
-	// Keyword 关键字
-	Keyword string `column:"keyword" json:"keyword,omitempty"`
-
-	// Description 描述
-	Description string `column:"description" json:"description,omitempty"`
-
-	// Theme 主题
-	Theme string `column:"theme" json:"theme,omitempty"`
-
-	// ThemePC PC主题
-	ThemePC string `column:"theme_pc" json:"themePC,omitempty"`
-
-	// ThemeWAP WAP主题WAP
-	ThemeWAP string `column:"theme_wap" json:"themeWAP,omitempty"`
-
-	// ThemeWX 微信主题
-	ThemeWX string `column:"theme_wx" json:"themeWX,omitempty"`
-
-	// Logo 站点logo
-	Logo string `column:"logo" json:"logo,omitempty"`
-
-	// Favicon 站点favicon
-	Favicon string `column:"favicon" json:"favicon,omitempty"`
-
-	// Footer 页脚
-	Footer string `column:"footer" json:"footer,omitempty"`
-
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
-
-	// UpdateTime 更新时间
-	UpdateTime string `column:"update_time" json:"updateTime,omitempty"`
-
-	// CreateUser 创建人,初始化 system
-	CreateUser string `column:"create_user" json:"createUser,omitempty"`
-
-	// SortNo 排序
-	SortNo int `column:"sortno" json:"sortno,omitempty"`
-
-	// Status 状态 禁用(0),可用(1)
-	Status int `column:"status" json:"status,omitempty"`
-}
-
-// GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Site) GetTableName() string {
-	return tableSiteName
-}
-
-// GetPKColumnName 获取数据库表的主键字段名称.因为要兼容Map,只能是数据库的字段名称
-// 不支持联合主键,变通认为无主键,业务控制实现(艰难取舍)
-// 如果没有主键,也需要实现这个方法, return "" 即可
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Site) GetPKColumnName() string {
-	return "id"
-}
-
-// Userinfo 用户信息
-type Userinfo struct {
-	// 引入默认的struct,隔离IEntityStruct的方法改动
+// Message 消息
+type Message struct {
 	zorm.EntityStruct
 
 	// Id 主键
-	Id string `column:"id" json:"id,omitempty"`
+	Id string `column:"id" json:"id"`
 
-	// Account 账号
-	Account string `column:"account" json:"account,omitempty"`
+	// ConversationId 所属会话
+	ConversationId string `column:"conversation_id" json:"conversation_id"`
 
-	// Password 密码
-	Password string `column:"password" json:"password,omitempty"`
+	// AppServerItemId App Server 消息 ID
+	AppServerItemId string `column:"app_server_item_id" json:"app_server_item_id"`
 
-	// UserName 用户名
-	UserName string `column:"user_name" json:"userName,omitempty"`
+	// Role 角色
+	Role string `column:"role" json:"role"`
 
-	// CreateTime 创建时间
-	CreateTime string `column:"create_time" json:"createTime,omitempty"`
+	// Content 内容
+	Content string `column:"content" json:"content"`
 
-	// UpdateTime 更新时间
-	UpdateTime string `column:"update_time" json:"updateTime,omitempty"`
-
-	// CreateUser 创建人,初始化 system
-	CreateUser string `column:"create_user" json:"createUser,omitempty"`
-
-	// SortNo 排序
-	SortNo int `column:"sortno" json:"sortno,omitempty"`
-
-	// Status 状态 禁用(0),可用(1)
-	Status int `column:"status" json:"status,omitempty"`
+	// CreatedAt 创建时间
+	CreatedAt DBTime `column:"created_at" json:"created_at"`
 }
 
 // GetTableName 获取表名称
-// IEntityStruct 接口的方法,实体类需要实现!!!
-func (entity *Userinfo) GetTableName() string {
-	return tableUserinfoName
+func (entity *Message) GetTableName() string {
+	return tableMessagesName
 }
 
-func (entity *Userinfo) GetPKColumnName() string {
+// GetPKColumnName 获取主键字段名
+func (entity *Message) GetPKColumnName() string {
 	return "id"
 }
 
-// ThemeTemplate 主题模板
-type ThemeTemplate struct {
-	// Id 主键,完整路径
-	Id string `json:"id,omitempty"`
+// AgentRun 任务队列台账
+type AgentRun struct {
+	zorm.EntityStruct
 
-	// Pid 上级目录
-	Pid string `json:"pid,omitempty"`
+	// Id 主键
+	Id string `column:"id" json:"id"`
 
-	// Name 名称,
-	Name string `json:"name,omitempty"`
+	// AgentId 所属 Agent
+	AgentId string `column:"agent_id" json:"agent_id"`
 
-	// FileType 文件类型:dir(目录),file(文件)
-	FileType string `json:"fileType,omitempty"`
+	// ConversationId 所属会话
+	ConversationId string `column:"conversation_id" json:"conversation_id"`
 
-	// FileSuffix 文件后缀
-	FileSuffix string `json:"fileSuffix,omitempty"`
+	// ApiRequestId OpenAI 兼容请求 ID
+	ApiRequestId string `column:"api_request_id" json:"api_request_id"`
 
-	// FilePath 模板路径
-	FilePath string `json:"filePath,omitempty"`
+	// AppServerThreadId App Server 线程 ID
+	AppServerThreadId string `column:"app_server_thread_id" json:"app_server_thread_id"`
 
-	// FileDocument 文件内容
-	FileDocument string `json:"fileDocument,omitempty"`
+	// AppServerTurnId App Server 回合 ID
+	AppServerTurnId string `column:"app_server_turn_id" json:"app_server_turn_id"`
+
+	// ModelProfileId 使用的模型预设
+	ModelProfileId string `column:"model_profile_id" json:"model_profile_id"`
+
+	// Status 状态 待执行或执行中(1),已结束(0)
+	Status int `column:"status" json:"status"`
+
+	// CreatedAt 创建时间
+	CreatedAt DBTime `column:"created_at" json:"created_at"`
+
+	// StartedAt 开始执行时间
+	StartedAt DBTime `column:"started_at" json:"started_at"`
+
+	// FinishedAt 结束时间
+	FinishedAt DBTime `column:"finished_at" json:"finished_at"`
+
+	// ErrorSummary 错误摘要
+	ErrorSummary string `column:"error_summary" json:"error_summary"`
+}
+
+// GetTableName 获取表名称
+func (entity *AgentRun) GetTableName() string {
+	return tableAgentRunsName
+}
+
+// GetPKColumnName 获取主键字段名
+func (entity *AgentRun) GetPKColumnName() string {
+	return "id"
 }

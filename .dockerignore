@@ -1,0 +1,13 @@
+.git
+.vscode
+.claude
+front/node_modules
+front/dist
+minragdatadir/front
+minragdatadir/minrag.db
+minragdatadir/config.yaml
+minragdatadir/users
+minragdatadir/codex-app-server/agents
+minragdatadir/codex-app-server/codex-home
+*.exe
+*.log
