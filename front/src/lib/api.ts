@@ -201,6 +201,9 @@ export const api = {
   createConversation(agentId: string, title: string) {
     return request<Conversation>("POST", `agents/${agentId}/conversations`, { title })
   },
+  updateConversation(agentId: string, conversationId: string, title: string) {
+    return request<void>("PATCH", `agents/${agentId}/conversations/${conversationId}`, { title })
+  },
   deleteConversation(agentId: string, conversationId: string) {
     return request<void>("DELETE", `agents/${agentId}/conversations/${conversationId}`)
   },

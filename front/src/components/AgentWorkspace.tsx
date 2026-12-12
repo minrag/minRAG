@@ -13,6 +13,7 @@ import {
   MessageSquare,
   MessagesSquare,
   Paperclip,
+  Pencil,
   RefreshCw,
   Search,
   Send,
@@ -143,6 +144,9 @@ export function AgentWorkspace({
   const [newConversationTitle, setNewConversationTitle] = useState("")
   const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null)
   const [deletingConversation, setDeletingConversation] = useState(false)
+  const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
+  const [renameTitle, setRenameTitle] = useState("")
+  const [renamingConversation, setRenamingConversation] = useState(false)
   const [conversationSearch, setConversationSearch] = useState("")
   const revealTimersRef = useRef<Record<string, number>>({})
   const conversationIdRef = useRef("")
@@ -619,6 +623,29 @@ export function AgentWorkspace({
     }
   }
 
+  async function renameConversation(event: React.FormEvent) {
+    event.preventDefault()
+    if (!renameTarget) return
+    const title = renameTitle.trim()
+    if (!title) return
+    setRenamingConversation(true)
+    try {
+      await api.updateConversation(currentAgent.id, renameTarget.id, title)
+      setConversations((previous) =>
+        previous.map((item) => (item.id === renameTarget.id ? { ...item, title } : item)),
+      )
+      setConversation((previous) =>
+        previous && previous.id === renameTarget.id ? { ...previous, title } : previous,
+      )
+      setRenameTarget(null)
+      toast.success("会话标题已更新")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "修改会话标题失败")
+    } finally {
+      setRenamingConversation(false)
+    }
+  }
+
   async function deleteConversation() {
     if (!deleteTarget) return
     const target = deleteTarget
@@ -692,13 +719,13 @@ export function AgentWorkspace({
                 <Fragment key={item.id}>
                   <div
                     className={cn(
-                      "group/conversation flex items-center gap-1 rounded-md pe-1 transition-colors hover:bg-accent",
+                      "group/conversation rounded-md transition-colors hover:bg-accent",
                       isActive && "bg-muted",
                     )}
                   >
                     <button
                       type="button"
-                      className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-start text-sm"
+                      className="flex w-full min-w-0 items-center gap-2 px-2 py-2 text-start text-sm"
                       onClick={() => {
                         setConversation(item)
                       }}
@@ -724,17 +751,6 @@ export function AgentWorkspace({
                         </div>
                       </div>
                     </button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 shrink-0 text-muted-foreground/60 transition-colors hover:bg-destructive/10 hover:text-destructive"
-                      title="删除会话"
-                      aria-label={`删除会话 ${item.title}`}
-                      onClick={() => setDeleteTarget(item)}
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
                   </div>
                   <Separator className="my-1" />
                 </Fragment>
@@ -783,6 +799,34 @@ export function AgentWorkspace({
                     取消
                   </Button>
                 ) : null}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="rounded-full"
+                  title="重命名会话"
+                  aria-label="重命名会话"
+                  disabled={!conversation}
+                  onClick={() => {
+                    if (!conversation) return
+                    setRenameTarget(conversation)
+                    setRenameTitle(conversation.title)
+                  }}
+                >
+                  <Pencil className="size-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  title="删除会话"
+                  aria-label="删除会话"
+                  disabled={!conversation}
+                  onClick={() => {
+                    if (conversation) setDeleteTarget(conversation)
+                  }}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
                 <Button
                   variant="ghost"
                   size="icon"
@@ -1198,6 +1242,37 @@ export function AgentWorkspace({
               </Button>
               <Button type="submit" disabled={!newConversationTitle.trim()}>
                 创建
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={renameTarget !== null} onOpenChange={(open) => !open && setRenameTarget(null)}>
+        <DialogContent>
+          <form onSubmit={renameConversation}>
+            <DialogHeader>
+              <DialogTitle>重命名会话</DialogTitle>
+              <DialogDescription>修改会话在列表和对话区显示的标题。</DialogDescription>
+            </DialogHeader>
+            <div className="py-4">
+              <Field>
+                <FieldLabel htmlFor="conversation-rename-title">标题</FieldLabel>
+                <Input
+                  id="conversation-rename-title"
+                  value={renameTitle}
+                  onChange={(event) => setRenameTitle(event.target.value)}
+                  required
+                />
+              </Field>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRenameTarget(null)}>
+                取消
+              </Button>
+              <Button type="submit" disabled={renamingConversation || !renameTitle.trim()}>
+                {renamingConversation ? <Loader2 className="size-4 animate-spin" /> : null}
+                保存
               </Button>
             </DialogFooter>
           </form>

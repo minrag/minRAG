@@ -65,6 +65,7 @@ func registerRoutes(h *server.Hertz) {
 
 		api.GET("/agents/:id/conversations", funcListConversations)
 		api.POST("/agents/:id/conversations", funcCreateConversation)
+		api.PATCH("/agents/:id/conversations/:conversation", funcUpdateConversation)
 		api.DELETE("/agents/:id/conversations/:conversation", funcDeleteConversation)
 		api.GET("/agents/:id/conversations/:conversation/messages", funcConversationMessages)
 		api.POST("/agents/:id/conversations/:conversation/turns", funcCreateTurn)
@@ -663,6 +664,45 @@ func funcCreateConversation(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	retJson(c, http.StatusCreated, map[string]interface{}{"id": conversation.Id, "title": conversation.Title})
+}
+
+// funcUpdateConversation 修改会话标题
+func funcUpdateConversation(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	conversation, err := findConversationForUser(ctx, c.Param("conversation"), agent.Id, userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "conversation not found")
+		return
+	}
+	var body struct {
+		Title *string `json:"title"`
+	}
+	if err := c.BindJSON(&body); err != nil {
+		retError(c, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if body.Title == nil {
+		retError(c, http.StatusBadRequest, "title is required")
+		return
+	}
+	title := strings.TrimSpace(*body.Title)
+	if title == "" {
+		retError(c, http.StatusBadRequest, "title cannot be empty")
+		return
+	}
+	finder := zorm.NewUpdateFinder(tableConversationsName).Append(
+		"title=? WHERE id=? AND agent_id=? AND user_id=?", title, conversation.Id, agent.Id, userId)
+	if _, err := execUpdate(ctx, finder); err != nil {
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "update conversation failed")
+		return
+	}
+	retNoContent(c)
 }
 
 // funcDeleteConversation 删除会话及其消息和运行记录

@@ -18,6 +18,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
   Breadcrumb,
   BreadcrumbItem,
+  BreadcrumbLink,
   BreadcrumbList,
   BreadcrumbPage,
   BreadcrumbSeparator,
@@ -253,11 +254,23 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
           <Breadcrumb className="min-w-0">
             <BreadcrumbList>
               <BreadcrumbItem className="hidden sm:block">
-                <span className="text-xs font-medium text-muted-foreground">minRAG</span>
+                <BreadcrumbLink asChild className="cursor-pointer text-xs font-medium">
+                  <button type="button" onClick={() => navigate("overview")}>
+                    minRAG
+                  </button>
+                </BreadcrumbLink>
               </BreadcrumbItem>
               <BreadcrumbSeparator className="hidden sm:block" />
               <BreadcrumbItem>
-                <BreadcrumbPage className="truncate text-sm font-medium">{currentNav.label}</BreadcrumbPage>
+                {agent ? (
+                  <BreadcrumbLink asChild className="cursor-pointer text-sm font-medium">
+                    <button type="button" onClick={() => navigate("agents")}>
+                      {currentNav.label}
+                    </button>
+                  </BreadcrumbLink>
+                ) : (
+                  <BreadcrumbPage className="truncate text-sm font-medium">{currentNav.label}</BreadcrumbPage>
+                )}
               </BreadcrumbItem>
               {agent ? (
                 <>

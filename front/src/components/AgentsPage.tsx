@@ -280,10 +280,16 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
           {filteredAgents.map((agent) => (
             <Card
               key={agent.id}
-              className="group transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
+              className="group pb-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
             >
               <CardHeader className="flex flex-row items-start justify-between gap-3">
-                <div className="flex min-w-0 items-start gap-3">
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-lg text-start outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                  title={`进入 ${agent.name}`}
+                  aria-label={`进入智能体 ${agent.name}`}
+                  onClick={() => onOpenAgent(agent)}
+                >
                   <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary/15 to-primary/5 text-primary ring-1 ring-primary/10">
                     <Bot className="size-5" />
                   </div>
@@ -293,7 +299,7 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
                       {agent.instructions || "未设置系统提示词"}
                     </CardDescription>
                   </div>
-                </div>
+                </button>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground">
@@ -313,7 +319,7 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
                   </DropdownMenuContent>
                 </DropdownMenu>
               </CardHeader>
-              <CardContent className="flex items-center justify-between gap-2 pt-1">
+              <CardContent className="mt-auto flex items-center justify-between gap-2 pt-1">
                 <Badge variant="secondary" className="max-w-[70%] truncate rounded-full">
                   {modelNames.get(agent.model_id) ?? "默认模型"}
                 </Badge>
