@@ -269,7 +269,7 @@ func runTimeout() time.Duration {
 }
 
 // findRuntimeModel 解析 Agent 使用模型: Agent 指定优先,否则使用全局默认模型
-func findRuntimeModel(ctx context.Context, agent Agent) (Model, error) {
+func findRuntimeModel(ctx context.Context, agent Agent, userId string) (Model, error) {
 	modelId := agent.ModelId
 	if modelId == "" {
 		modelId = settings.ModelId
@@ -277,7 +277,7 @@ func findRuntimeModel(ctx context.Context, agent Agent) (Model, error) {
 	if modelId == "" {
 		return Model{}, errors.New("未配置模型,请设置 settings.model_id")
 	}
-	model, err := findModelById(ctx, modelId)
+	model, err := findModelForUser(ctx, modelId, userId)
 	if err != nil {
 		return Model{}, fmt.Errorf("模型预设 %s 不可用: %w", modelId, err)
 	}

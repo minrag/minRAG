@@ -138,7 +138,7 @@ func funcListActiveTurns(ctx context.Context, c *app.RequestContext) {
 		retError(c, http.StatusNotFound, "conversation not found")
 		return
 	}
-	runs, err := listActiveRuns(ctx, conversation.Id)
+	runs, err := listActiveRuns(ctx, conversation.Id, userId)
 	if err != nil {
 		retError(c, http.StatusInternalServerError, "query runs failed")
 		return
@@ -236,7 +236,7 @@ func streamAdminRun(c *app.RequestContext, task *runTask) {
 func funcOpenAIModels(ctx context.Context, c *app.RequestContext) {
 	userId := currentUserId(c)
 	finder := zorm.NewSelectFinder(tableAgentsName).Append(
-		"WHERE owner_user_id=? AND status=1 ORDER BY id", userId)
+		"WHERE user_id=? AND status=1 ORDER BY id", userId)
 	agents := make([]Agent, 0)
 	if err := zorm.Query(ctx, finder, &agents, nil); err != nil {
 		retOpenAIError(c, http.StatusInternalServerError, "query agents failed")

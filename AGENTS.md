@@ -97,8 +97,8 @@ database:
 
 - `minragdatadir/minrag.sql` 初始化 SQLite，`minragdatadir/minrag.pgsql.sql` 初始化 PostgreSQL。两套 SQL 创建第 4 节的表、约束与索引，插入默认管理员、默认模型和 `settings.id = 'default-setting'`。种子使用 `ON CONFLICT DO NOTHING`，重复执行保留已有配置、模型和管理员密码。
 - 初始管理员为 `users.id = 'admin'`、`admin@admin.com`、`system_role = 'admin'`、`status = 1`，密码 `admin`。SQL 写入该密码的 Argon2id PHC 哈希，参数为 `m=65536,t=3,p=2`、32 字节结果和随机盐。部署时设置 `users.password_hash` 与 `settings.jwt_secret`。
-- 先执行目标数据库对应的初始化 SQL，再启动 Go 服务。启动时连接数据库、验证所需表和字段，并读取 `settings.id = 'default-setting'`。缺少结构或基础记录时返回初始化错误。
-- 日常部署调整使用 `UPDATE settings … WHERE id = 'default-setting'`。调整模型连接使用 `UPDATE models … WHERE id = 'default-model'`，也可添加其他有独立字符串 ID 的模型预设。避免把实际 provider 密钥写入可提交的初始化脚本。
+- 先执行目标数据库对应的初始化 SQL，再启动 Go 服务。启动时连接数据库、验证所需表和字段，并读取 `settings.id = 'default-setting'`。缺少结构或基础记录时返回初始化错误。升级既有数据库时，需要把 `agents`、`knowledge_bases`、`agent_knowledge_bases` 的 `owner_user_id` 更名为 `user_id`，为 `models`、`messages`、`agent_runs` 增加 `user_id` 列，并从 `conversations.user_id`、`agents.user_id` 回填消息和任务。
+- 日常部署调整使用 `UPDATE settings … WHERE id = 'default-setting'`。调整模型连接使用 `UPDATE models … WHERE id = 'default-model'`，也可添加其他有独立字符串 ID 的模型预设；`models.user_id` 为空字符串表示部署级共享模型，填写用户 ID 则仅该用户可见可用。避免把实际 provider 密钥写入可提交的初始化脚本。
 
 ### 3.3 全局设置
 
@@ -129,6 +129,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `models` 列 | 初始记录 |
 | --- | --- |
 | `id` | `default-model` |
+| `user_id` | 空字符串（部署级共享模型） |
 | `name` | 全局默认模型 |
 | `model_name` | `DeepSeek-V4.1-Flash-1017` |
 | `base_url` | `https://api.moark.com/v1` |
@@ -137,7 +138,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `service_tier` | 空字符串 |
 | `status` | `1` |
 
-从 `agents.model_id` 选择 Agent 指定的模型。该值为空时读取 `settings.model_id`。一次回合从选中的同一条激活模型记录取得全部连接参数。`base_url` 使用支持 Responses API 的 HTTP(S) 基址，例如以 `/v1` 结尾的地址。校验模型名非空，基址含有效主机，拒绝 URL 中的用户信息、查询参数和片段。配置修改对新执行的回合生效。模型 API Key 通过 App Server 子进程环境变量 `MINRAG_CODEX_API_KEY` 注入，模型列表与报错均隐藏凭据。
+从 `agents.model_id` 选择 Agent 指定的模型。该值为空时读取 `settings.model_id`，该配置应指向部署级共享模型。一次回合从选中的同一条激活模型记录取得全部连接参数。模型记录带 `user_id`：空字符串表示部署级共享模型，所有用户可见可用；非空时仅所属用户可见可用。模型列表、Agent 模型选择和回合执行都按当前用户过滤。`base_url` 使用支持 Responses API 的 HTTP(S) 基址，例如以 `/v1` 结尾的地址。校验模型名非空，基址含有效主机，拒绝 URL 中的用户信息、查询参数和片段。配置修改对新执行的回合生效。模型 API Key 通过 App Server 子进程环境变量 `MINRAG_CODEX_API_KEY` 注入，模型列表与报错均隐藏凭据。
 
 ## 4. 数据结构与 zorm 约定
 
@@ -145,18 +146,18 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | --- | --- |
 | `users` | `id` 主键，`email` 唯一，`password_hash`、`system_role`、`status`、`created_at`。角色为 `admin` 或 `user` |
 | `api_keys` | `id` 主键，`user_id` 引用用户，`key_hash` 唯一，`name`、`last_used_at`、`expires_at`、`revoked_at`、`created_at` |
-| `models` | 第 3.4 节字段，`id` 主键，`name` 唯一 |
+| `models` | 第 3.4 节字段，`id` 主键，`user_id` 所属用户（空字符串为部署级共享模型），`name` 唯一 |
 | `settings` | 字符串主键 `id = 'default-setting'`，第 3.3 节字段，全局单行 |
-| `agents` | `id` 主键，`owner_user_id` 引用用户，`name`、`instructions`、`root_path` 唯一、`model_id`、`status`，另有 `UNIQUE(id, owner_user_id)` |
-| `knowledge_bases` | `id` 主键，`owner_user_id` 引用用户，`name`、`description`（简介说明）、唯一 `root_path`、`status`、`files`，另有 `UNIQUE(id, owner_user_id)` |
-| `agent_knowledge_bases` | `agent_id`、`knowledge_base_id` 组成主键，另有 `owner_user_id`、`created_at`。两组复合外键分别引用 Agent 和知识库的 ID 与所有者 |
+| `agents` | `id` 主键，`user_id` 引用用户，`name`、`instructions`、`root_path` 唯一、`model_id`、`status`，另有 `UNIQUE(id, user_id)` |
+| `knowledge_bases` | `id` 主键，`user_id` 引用用户，`name`、`description`（简介说明）、唯一 `root_path`、`status`、`files`，另有 `UNIQUE(id, user_id)` |
+| `agent_knowledge_bases` | `agent_id`、`knowledge_base_id` 组成主键，另有 `user_id`、`created_at`。两组复合外键分别引用 Agent 和知识库的 ID 与所有者 |
 | `conversations` | `id` 主键，`agent_id`、`user_id` 共同引用 Agent 和所有者，另有 `title`、`app_server_thread_id`、`status`、`UNIQUE(id, agent_id)` |
-| `messages` | `id` 主键，`conversation_id` 引用会话，`app_server_item_id`、`role`、`content`、`created_at` |
-| `agent_runs` | `id` 主键，`agent_id` 引用 Agent，另有 `conversation_id`、`api_request_id`、`app_server_thread_id`、`app_server_turn_id`、`model_id`、`status`、`created_at`、`started_at`、`finished_at`、`error_summary` |
+| `messages` | `id` 主键，`conversation_id` 引用会话，`user_id` 所属用户，`app_server_item_id`、`role`、`content`、`created_at` |
+| `agent_runs` | `id` 主键，`agent_id` 引用 Agent，`user_id` 所属用户，另有 `conversation_id`、`api_request_id`、`app_server_thread_id`、`app_server_turn_id`、`model_id`、`status`、`created_at`、`started_at`、`finished_at`、`error_summary` |
 
 - 所有列为 `NOT NULL`。全部单列主键及复合主键列使用字符串类型。全局设置的固定主键值为 `'default-setting'`。可选字符串和可空业务引用采用空字符串默认值，非空业务引用在服务层验证。业务资源 `status` 约束为 `0/1`，分别表示禁用或活跃。Agent、知识库归档更新为 `0`。任务记录 `1` 表示待执行或执行中，`0` 表示已结束，具体状态由运行数据区分。
 - 知识库归创建它的用户所有，文件保存在本地数据目录。Agent 通过 `agent_knowledge_bases` 显式关联用户拥有的知识库，关联关系由服务端校验。`files` 默认是空 JSON 数组，用 SQLite TEXT 或 PostgreSQL JSONB，验证根节点为数组。Go 文件集合实现 `driver.Valuer` 和 `sql.Scanner`。
-- 索引覆盖 Agent 与知识库的 `(owner_user_id, status)`、消息的 `(conversation_id, created_at, id)`、任务的 `(agent_id, status, created_at, id)`。会话 thread ID 与任务 API request ID 分别对非空值建立部分唯一索引。
+- 索引覆盖 Agent 与知识库的 `(user_id, status)`、消息的 `(conversation_id, created_at, id)`、任务的 `(agent_id, status, created_at, id)`。会话 thread ID 与任务 API request ID 分别对非空值建立部分唯一索引。
 - SQLite 将时间保存为文本。PostgreSQL 必填业务时间使用 `TIMESTAMP WITHOUT TIME ZONE`，可选时间用文本表示空值或格式化时间。应用使用部署本地时区，国内部署统一设为 `Asia/Shanghai`。消息和任务时间可保留微秒。对外 OpenAI 响应的 `created` 使用 Unix 秒。
 - Go 实体嵌入 `zorm.EntityStruct`，声明 `column`、`json` 标签和 `GetTableName()`。表名在 `minragEntity.go` 集中定义为常量，实体的 `GetTableName()`、查询、联表、子查询和写操作统一引用这些常量。动态选择的表也必须来自代码内定义的常量集合。
 - Go 代码使用 `zorm.NewSelectFinder`、`zorm.NewUpdateFinder`、`zorm.NewDeleteFinder` 构造对应语句，用 `Append` 添加条件、排序、联表等片段。所有运行时数据通过 `?` 占位符绑定，保留 Finder 默认的注入检查。辅助函数直接接收 `*zorm.Finder`。
@@ -169,7 +170,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 
 - `/api/v1` 除登录外使用 24 小时 HS256 JWT，issuer 为 `minrag`。登录校验用户状态及 Argon2id 密码。每次请求从数据库重新读取当前用户的状态与角色。退出删除浏览器令牌。
 - `/v1` 使用应用 API Key。Key 创建时仅返回一次明文，数据库保存 SHA-256 哈希，认证检查所属用户、撤销时间及有效期，成功访问更新 `last_used_at`。上游模型的 `models.api_key` 用于 Codex 请求，两套凭据用途独立。
-- 所有者从认证上下文取得。查询、修改、下载、会话续接及运行操作校验完整归属关系。跨用户资源按未找到处理。同一用户只能把自己的知识库关联到自己的 Agent，资料按关联关系授权。
+- 所有者从认证上下文取得。查询、修改、下载、会话续接及运行操作校验完整归属关系，查询、更新和删除语句都带上当前用户 ID。`messages` 与 `agent_runs` 保存所属 `user_id`，消息、任务与级联删除均按用户过滤。跨用户资源按未找到处理。同一用户只能把自己的知识库关联到自己的 Agent，资料按关联关系授权。
 - 用户账号由部署管理员创建并按角色授权。界面列出已启用的模型供 Agent 选用。全局模型和设置由部署管理员直接维护数据库。
 
 ### 5.2 管理 API
@@ -179,7 +180,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | 方法与路径 | 请求和响应 |
 | --- | --- |
 | `POST /auth/login` 与 `GET /auth/me` | 登录提交 `{email,password}`，返回 `{token,expires_at}`。当前用户返回 `{id,email,system_role}` |
-| `GET /models` | 返回激活的模型预设。展示字段为 `id`、`name`、`model`（映射 `model_name`）、`reasoning_effort`、`service_tier`、`status` |
+| `GET /models` | 返回当前用户可用的激活模型预设（部署级共享模型与本人模型）。展示字段为 `id`、`name`、`model`（映射 `model_name`）、`reasoning_effort`、`service_tier`、`status` |
 | `GET /agents`、`POST /agents`、`PATCH /agents/{id}`、`DELETE /agents/{id}` | 列表、创建、修改、归档。输入 `name`、`instructions`、`model_id`。默认模型由空引用表示 |
 | `POST /agents/{id}/attachments` 与 `DELETE /agents/{id}/attachments/{attachment}` | 上传或删除对话附件。上传使用 `multipart/form-data` 的 `file` 字段，单文件最多 10 MiB，返回 `id`、`name`、`path`、`media_type`、`size`、`image` |
 | `GET /knowledge-bases`、`POST /knowledge-bases`、`PATCH /knowledge-bases/{id}`、`DELETE /knowledge-bases/{id}` | 列表、创建、编辑、归档。创建输入为 `name` 和可选的 `description`；编辑可提交 `name`、`description` |

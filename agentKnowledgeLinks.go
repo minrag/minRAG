@@ -350,7 +350,7 @@ func syncAgentKnowledgeLinks(ctx context.Context, agent Agent, userId string) (m
 func syncAgentsBoundToKnowledgeBase(ctx context.Context, knowledgeBaseId string, userId string) {
 	agentIds := make([]string, 0)
 	finder := zorm.NewSelectFinder(tableAgentKnowledgeBasesName, "agent_id").Append(
-		"WHERE knowledge_base_id=? AND owner_user_id=? ORDER BY agent_id", knowledgeBaseId, userId)
+		"WHERE knowledge_base_id=? AND user_id=? ORDER BY agent_id", knowledgeBaseId, userId)
 	if err := zorm.Query(ctx, finder, &agentIds, nil); err != nil {
 		FuncLogError(ctx, err)
 		return

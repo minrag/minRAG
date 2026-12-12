@@ -89,6 +89,7 @@ func newRunTask(agent Agent, conversation Conversation, userId string, content s
 	run := AgentRun{
 		Id:                runId,
 		AgentId:           agent.Id,
+		UserId:            userId,
 		ConversationId:    conversation.Id,
 		AppServerThreadId: conversation.AppServerThreadId,
 		ModelId:           agent.ModelId,
@@ -511,7 +512,7 @@ func finishCancelledQueuedTask(task *runTask) {
 	if reason == "" {
 		reason = "cancelled"
 	}
-	updateRunFinished(task.run.Id, reason)
+	updateRunFinished(task.run.Id, task.userId, reason)
 	task.finish(runStateCancelled, "", reason)
 }
 
@@ -526,31 +527,34 @@ func insertAgentRun(run AgentRun) error {
 }
 
 // updateRunStarted 记录任务开始执行
-func updateRunStarted(runId string) {
+func updateRunStarted(runId string, userId string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	finder := zorm.NewUpdateFinder(tableAgentRunsName).Append("started_at=? WHERE id=?", string(nowDBTime()), runId)
+	finder := zorm.NewUpdateFinder(tableAgentRunsName).Append(
+		"started_at=? WHERE id=? AND user_id=?", string(nowDBTime()), runId, userId)
 	if _, err := execUpdate(ctx, finder); err != nil {
 		FuncLogError(ctx, err)
 	}
 }
 
 // updateRunFinished 记录任务结束
-func updateRunFinished(runId string, errSummary string) {
+func updateRunFinished(runId string, userId string, errSummary string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	finder := zorm.NewUpdateFinder(tableAgentRunsName).Append(
-		"status=0, finished_at=?, error_summary=? WHERE id=?", string(nowDBTime()), errSummary, runId)
+		"status=0, finished_at=?, error_summary=? WHERE id=? AND user_id=?",
+		string(nowDBTime()), errSummary, runId, userId)
 	if _, err := execUpdate(ctx, finder); err != nil {
 		FuncLogError(ctx, err)
 	}
 }
 
 // insertMessage 写入消息
-func insertMessage(ctx context.Context, conversationId string, role string, content string, appServerItemId string) error {
+func insertMessage(ctx context.Context, conversationId string, userId string, role string, content string, appServerItemId string) error {
 	message := Message{
 		Id:              generateStringID(),
 		ConversationId:  conversationId,
+		UserId:          userId,
 		AppServerItemId: appServerItemId,
 		Role:            role,
 		Content:         content,
@@ -566,20 +570,20 @@ func saveRunSuccess(task *runTask, model Model, result codexTurnResult) error {
 	defer cancel()
 	_, err := zorm.Transaction(ctx, func(ctx context.Context) (interface{}, error) {
 		if !task.ephemeral {
-			if err := insertMessage(ctx, task.conversation.Id, "assistant", result.Text, result.ItemID); err != nil {
+			if err := insertMessage(ctx, task.conversation.Id, task.userId, "assistant", result.Text, result.ItemID); err != nil {
 				return nil, err
 			}
 			if task.conversation.AppServerThreadId == "" {
 				finder := zorm.NewUpdateFinder(tableConversationsName).Append(
-					"app_server_thread_id=? WHERE id=? AND app_server_thread_id=?", result.ThreadID, task.conversation.Id, "")
+					"app_server_thread_id=? WHERE id=? AND user_id=? AND app_server_thread_id=?", result.ThreadID, task.conversation.Id, task.userId, "")
 				if _, err := execUpdate(ctx, finder); err != nil {
 					return nil, err
 				}
 			}
 		}
 		finder := zorm.NewUpdateFinder(tableAgentRunsName).Append(
-			"status=0, app_server_thread_id=?, app_server_turn_id=?, model_id=?, finished_at=?, error_summary=? WHERE id=?",
-			result.ThreadID, result.TurnID, model.Id, string(nowDBTime()), "", task.run.Id)
+			"status=0, app_server_thread_id=?, app_server_turn_id=?, model_id=?, finished_at=?, error_summary=? WHERE id=? AND user_id=?",
+			result.ThreadID, result.TurnID, model.Id, string(nowDBTime()), "", task.run.Id, task.userId)
 		if _, err := execUpdate(ctx, finder); err != nil {
 			return nil, err
 		}
@@ -601,7 +605,7 @@ func executeRun(task *runTask) {
 		if reason == "" {
 			reason = "cancelled"
 		}
-		updateRunFinished(task.run.Id, reason)
+		updateRunFinished(task.run.Id, task.userId, reason)
 		task.finish(runStateCancelled, "", reason)
 		return
 	default:
@@ -620,7 +624,7 @@ func executeRun(task *runTask) {
 		finishRunError(task, "agent directory is not available: "+err.Error())
 		return
 	}
-	model, err := findRuntimeModel(dbCtx, agent)
+	model, err := findRuntimeModel(dbCtx, agent, task.userId)
 	if err != nil {
 		finishRunError(task, err.Error())
 		return
@@ -653,13 +657,13 @@ func executeRun(task *runTask) {
 
 	// 保存用户消息
 	if !task.ephemeral {
-		if err := insertMessage(dbCtx, conversation.Id, "user", task.content, ""); err != nil {
+		if err := insertMessage(dbCtx, conversation.Id, task.userId, "user", task.content, ""); err != nil {
 			finishRunError(task, "save user message failed: "+err.Error())
 			return
 		}
 	}
 
-	updateRunStarted(task.run.Id)
+	updateRunStarted(task.run.Id, task.userId)
 
 	dir, err := agentAbsoluteDir(agent)
 	if err != nil {
@@ -705,18 +709,18 @@ func executeRun(task *runTask) {
 		task.mu.Unlock()
 		switch {
 		case reason == runStateCancelled:
-			updateRunFinished(task.run.Id, runStateCancelled)
+			updateRunFinished(task.run.Id, task.userId, runStateCancelled)
 			task.finish(runStateCancelled, "", runStateCancelled)
 		case task.ctx.Err() == context.DeadlineExceeded:
-			updateRunFinished(task.run.Id, "timeout")
+			updateRunFinished(task.run.Id, task.userId, "timeout")
 			task.finish(runStateFailed, "", "timeout")
 		case task.ctx.Err() == context.Canceled:
-			updateRunFinished(task.run.Id, "cancelled")
+			updateRunFinished(task.run.Id, task.userId, "cancelled")
 			task.finish(runStateCancelled, "", "cancelled")
 		default:
 			FuncLogError(context.Background(), err)
 			message := publicRunError(err)
-			updateRunFinished(task.run.Id, message)
+			updateRunFinished(task.run.Id, task.userId, message)
 			task.finish(runStateFailed, "", message)
 		}
 		return
@@ -725,7 +729,7 @@ func executeRun(task *runTask) {
 	if err := saveRunSuccess(task, model, result); err != nil {
 		message := "保存回合结果失败"
 		FuncLogError(context.Background(), err)
-		updateRunFinished(task.run.Id, message)
+		updateRunFinished(task.run.Id, task.userId, message)
 		task.finish(runStateFailed, "", message)
 		return
 	}
@@ -740,7 +744,7 @@ func finishRunError(task *runTask, message string) {
 	}
 	FuncLogError(context.Background(), errors.New(message))
 	publicMessage := publicRunError(errors.New(message))
-	updateRunFinished(task.run.Id, publicMessage)
+	updateRunFinished(task.run.Id, task.userId, publicMessage)
 	task.finish(runStateFailed, "", publicMessage)
 }
 
@@ -800,7 +804,8 @@ func findRunForUser(ctx context.Context, runId string, agentId string, userId st
 	if err != nil {
 		return AgentRun{}, err
 	}
-	finder := zorm.NewSelectFinder(tableAgentRunsName).Append("WHERE id=? AND agent_id=?", runId, agent.Id)
+	finder := zorm.NewSelectFinder(tableAgentRunsName).Append(
+		"WHERE id=? AND agent_id=? AND user_id=?", runId, agent.Id, userId)
 	run := AgentRun{}
 	has, err := zorm.QueryRow(ctx, finder, &run)
 	if err != nil {
@@ -812,10 +817,10 @@ func findRunForUser(ctx context.Context, runId string, agentId string, userId st
 	return run, nil
 }
 
-// listActiveRuns 查询会话当前排队或执行中的任务
-func listActiveRuns(ctx context.Context, conversationId string) ([]AgentRun, error) {
+// listActiveRuns 查询用户会话当前排队或执行中的任务
+func listActiveRuns(ctx context.Context, conversationId string, userId string) ([]AgentRun, error) {
 	finder := zorm.NewSelectFinder(tableAgentRunsName).Append(
-		"WHERE conversation_id=? AND status=1 ORDER BY created_at, id", conversationId)
+		"WHERE conversation_id=? AND user_id=? AND status=1 ORDER BY created_at, id", conversationId, userId)
 	runs := make([]AgentRun, 0)
 	if err := zorm.Query(ctx, finder, &runs, nil); err != nil {
 		return nil, err

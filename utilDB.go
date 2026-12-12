@@ -203,6 +203,16 @@ var requiredTables = []string{
 	tableAgentRunsName,
 }
 
+// requiredColumns 启动时必须存在的用户隔离字段
+var requiredColumns = map[string][]string{
+	tableModelsName:              {"user_id"},
+	tableAgentsName:              {"user_id"},
+	tableKnowledgeBasesName:      {"user_id"},
+	tableAgentKnowledgeBasesName: {"user_id"},
+	tableMessagesName:            {"user_id"},
+	tableAgentRunsName:           {"user_id"},
+}
+
 // checkDatabaseStructure 校验数据库已完成初始化,并检查 settings 基础记录
 func checkDatabaseStructure(ctx context.Context) error {
 	for _, tableName := range requiredTables {
@@ -215,6 +225,17 @@ func checkDatabaseStructure(ctx context.Context) error {
 				return fmt.Errorf("数据库缺少表 %s,请先执行 minragdatadir/minrag.sql", tableName)
 			}
 			return fmt.Errorf("数据库缺少表 %s,请先执行 minragdatadir/minrag.pgsql.sql", tableName)
+		}
+	}
+	for tableName, columns := range requiredColumns {
+		for _, columnName := range columns {
+			exists, err := tableColumnExist(ctx, tableName, columnName)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return fmt.Errorf("数据库缺少字段 %s.%s,请按 AGENTS.md 升级说明补充并回填用户 ID", tableName, columnName)
+			}
 		}
 	}
 	setting, err := findSettings(ctx)
@@ -242,6 +263,29 @@ func tableExist(ctx context.Context, tableName string) (bool, error) {
 	}
 	sqlstr = "SELECT count(*) FROM sqlite_master WHERE type=? AND name=?"
 	finder := zorm.NewFinder().Append(sqlstr, "table", tableName)
+	count := 0
+	_, err := zorm.QueryRow(ctx, finder, &count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// tableColumnExist 判断表字段是否存在
+func tableColumnExist(ctx context.Context, tableName string, columnName string) (bool, error) {
+	var sqlstr string
+	if dbDialect == "postgresql" {
+		sqlstr = "SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=? AND column_name=?"
+		finder := zorm.NewFinder().Append(sqlstr, tableName, columnName)
+		count := 0
+		_, err := zorm.QueryRow(ctx, finder, &count)
+		if err != nil {
+			return false, err
+		}
+		return count > 0, nil
+	}
+	sqlstr = "SELECT count(*) FROM pragma_table_info(?) WHERE name=?"
+	finder := zorm.NewFinder().Append(sqlstr, tableName, columnName)
 	count := 0
 	_, err := zorm.QueryRow(ctx, finder, &count)
 	if err != nil {

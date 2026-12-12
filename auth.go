@@ -227,7 +227,7 @@ func updateApiKeyLastUsed(ctx context.Context, apiKeyId string) {
 
 // findAgentForUser 查询用户拥有的 Agent
 func findAgentForUser(ctx context.Context, agentId string, userId string) (Agent, error) {
-	finder := zorm.NewSelectFinder(tableAgentsName).Append("WHERE id=? AND owner_user_id=?", agentId, userId)
+	finder := zorm.NewSelectFinder(tableAgentsName).Append("WHERE id=? AND user_id=?", agentId, userId)
 	agent := Agent{}
 	has, err := zorm.QueryRow(ctx, finder, &agent)
 	if err != nil {
@@ -253,7 +253,7 @@ func findAgentByIdForUser(ctx context.Context, agentId string, userId string) (A
 
 // findKnowledgeBaseForUser 查询用户拥有的知识库
 func findKnowledgeBaseForUser(ctx context.Context, knowledgeBaseId string, userId string) (KnowledgeBase, error) {
-	finder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append("WHERE id=? AND owner_user_id=?", knowledgeBaseId, userId)
+	finder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append("WHERE id=? AND user_id=?", knowledgeBaseId, userId)
 	knowledgeBase := KnowledgeBase{}
 	has, err := zorm.QueryRow(ctx, finder, &knowledgeBase)
 	if err != nil {
@@ -279,9 +279,24 @@ func findConversationForUser(ctx context.Context, conversationId string, agentId
 	return conversation, nil
 }
 
-// findModelById 查询模型预设
-func findModelById(ctx context.Context, modelId string) (Model, error) {
-	finder := zorm.NewSelectFinder(tableModelsName).Append("WHERE id=?", modelId)
+// findApiKeyForUser 查询用户拥有的 API Key
+func findApiKeyForUser(ctx context.Context, apiKeyId string, userId string) (ApiKey, error) {
+	finder := zorm.NewSelectFinder(tableApiKeysName).Append("WHERE id=? AND user_id=?", apiKeyId, userId)
+	apiKey := ApiKey{}
+	has, err := zorm.QueryRow(ctx, finder, &apiKey)
+	if err != nil {
+		return apiKey, err
+	}
+	if !has {
+		return apiKey, errResourceNotFound
+	}
+	return apiKey, nil
+}
+
+// findModelForUser 查询用户可用的模型预设: 部署级共享模型或本人模型
+func findModelForUser(ctx context.Context, modelId string, userId string) (Model, error) {
+	finder := zorm.NewSelectFinder(tableModelsName).Append(
+		"WHERE id=? AND (user_id=? OR user_id=?)", modelId, "", userId)
 	model := Model{}
 	has, err := zorm.QueryRow(ctx, finder, &model)
 	if err != nil {

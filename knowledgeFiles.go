@@ -107,7 +107,7 @@ func knowledgeBaseAbsoluteDir(kb KnowledgeBase) (string, error) {
 // saveKnowledgeFiles 更新知识库文件元数据
 func saveKnowledgeFiles(ctx context.Context, kb KnowledgeBase) error {
 	finder := zorm.NewUpdateFinder(tableKnowledgeBasesName).Append(
-		"files=? WHERE id=? AND owner_user_id=?", kb.Files, kb.Id, kb.OwnerUserId)
+		"files=? WHERE id=? AND user_id=?", kb.Files, kb.Id, kb.UserId)
 	_, err := execUpdate(ctx, finder)
 	return err
 }
@@ -325,7 +325,7 @@ func truncateUTF8(data []byte, limit int) []byte {
 func boundKnowledgeBases(ctx context.Context, agent Agent, userId string) ([]KnowledgeBase, error) {
 	boundIds := make([]string, 0)
 	finder := zorm.NewSelectFinder(tableAgentKnowledgeBasesName, "knowledge_base_id").Append(
-		"WHERE agent_id=? AND owner_user_id=? ORDER BY created_at, knowledge_base_id", agent.Id, userId)
+		"WHERE agent_id=? AND user_id=? ORDER BY created_at, knowledge_base_id", agent.Id, userId)
 	if err := zorm.Query(ctx, finder, &boundIds, nil); err != nil {
 		return nil, err
 	}

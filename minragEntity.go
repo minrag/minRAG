@@ -157,6 +157,9 @@ type Model struct {
 	// Id 主键
 	Id string `column:"id" json:"id"`
 
+	// UserId 所属用户,空字符串表示部署级共享模型
+	UserId string `column:"user_id" json:"user_id"`
+
 	// Name 展示名称
 	Name string `column:"name" json:"name"`
 
@@ -259,8 +262,8 @@ type Agent struct {
 	// Id 主键
 	Id string `column:"id" json:"id"`
 
-	// OwnerUserId 所属用户
-	OwnerUserId string `column:"owner_user_id" json:"owner_user_id"`
+	// UserId 所属用户
+	UserId string `column:"user_id" json:"user_id"`
 
 	// Name 名称
 	Name string `column:"name" json:"name"`
@@ -392,8 +395,8 @@ type KnowledgeBase struct {
 	// Id 主键
 	Id string `column:"id" json:"id"`
 
-	// OwnerUserId 所属用户
-	OwnerUserId string `column:"owner_user_id" json:"owner_user_id"`
+	// UserId 所属用户
+	UserId string `column:"user_id" json:"user_id"`
 
 	// Name 名称
 	Name string `column:"name" json:"name"`
@@ -431,8 +434,8 @@ type AgentKnowledgeBase struct {
 	// KnowledgeBaseId 知识库 ID
 	KnowledgeBaseId string `column:"knowledge_base_id" json:"knowledge_base_id"`
 
-	// OwnerUserId 所有者
-	OwnerUserId string `column:"owner_user_id" json:"owner_user_id"`
+	// UserId 所属用户
+	UserId string `column:"user_id" json:"user_id"`
 
 	// CreatedAt 创建时间
 	CreatedAt DBTime `column:"created_at" json:"created_at"`
@@ -491,6 +494,9 @@ type Message struct {
 	// ConversationId 所属会话
 	ConversationId string `column:"conversation_id" json:"conversation_id"`
 
+	// UserId 所属用户
+	UserId string `column:"user_id" json:"user_id"`
+
 	// AppServerItemId App Server 消息 ID
 	AppServerItemId string `column:"app_server_item_id" json:"app_server_item_id"`
 
@@ -523,6 +529,9 @@ type AgentRun struct {
 
 	// AgentId 所属 Agent
 	AgentId string `column:"agent_id" json:"agent_id"`
+
+	// UserId 所属用户
+	UserId string `column:"user_id" json:"user_id"`
 
 	// ConversationId 所属会话
 	ConversationId string `column:"conversation_id" json:"conversation_id"`

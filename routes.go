@@ -145,7 +145,8 @@ func funcMe(ctx context.Context, c *app.RequestContext) {
 
 // funcModels 返回激活的模型预设
 func funcModels(ctx context.Context, c *app.RequestContext) {
-	finder := zorm.NewSelectFinder(tableModelsName).Append("WHERE status=1 ORDER BY id")
+	finder := zorm.NewSelectFinder(tableModelsName).Append(
+		"WHERE status=1 AND (user_id=? OR user_id=?) ORDER BY id", "", currentUserId(c))
 	models := make([]Model, 0)
 	if err := zorm.Query(ctx, finder, &models, nil); err != nil {
 		retError(c, http.StatusInternalServerError, "query models failed")
@@ -168,7 +169,7 @@ func funcModels(ctx context.Context, c *app.RequestContext) {
 // funcListAgents 查询当前用户的 Agent
 func funcListAgents(ctx context.Context, c *app.RequestContext) {
 	finder := zorm.NewSelectFinder(tableAgentsName).Append(
-		"WHERE owner_user_id=? AND status=1 ORDER BY id", currentUserId(c))
+		"WHERE user_id=? AND status=1 ORDER BY id", currentUserId(c))
 	agents := make([]Agent, 0)
 	if err := zorm.Query(ctx, finder, &agents, nil); err != nil {
 		retError(c, http.StatusInternalServerError, "query agents failed")
@@ -210,7 +211,7 @@ func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if body.ModelID != "" {
-		model, err := findModelById(ctx, body.ModelID)
+		model, err := findModelForUser(ctx, body.ModelID, userId)
 		if err != nil || model.Status != 1 {
 			retError(c, http.StatusBadRequest, "model profile is not available")
 			return
@@ -224,7 +225,7 @@ func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
 	}
 	agent := Agent{
 		Id:           agentId,
-		OwnerUserId:  userId,
+		UserId:       userId,
 		Name:         name,
 		Instructions: body.Instructions,
 		RootPath:     agentRootRelativePath(agentId),
@@ -274,7 +275,7 @@ func funcUpdateAgent(ctx context.Context, c *app.RequestContext) {
 	}
 	if body.ModelID != nil {
 		if *body.ModelID != "" {
-			model, err := findModelById(ctx, *body.ModelID)
+			model, err := findModelForUser(ctx, *body.ModelID, userId)
 			if err != nil || model.Status != 1 {
 				retError(c, http.StatusBadRequest, "model profile is not available")
 				return
@@ -289,7 +290,7 @@ func funcUpdateAgent(ctx context.Context, c *app.RequestContext) {
 	}
 	args = append(args, agent.Id, userId)
 	finder := zorm.NewUpdateFinder(tableAgentsName).Append(
-		strings.Join(clauses, ",")+" WHERE id=? AND owner_user_id=?", args...)
+		strings.Join(clauses, ",")+" WHERE id=? AND user_id=?", args...)
 	if _, err := execUpdate(ctx, finder); err != nil {
 		retError(c, http.StatusInternalServerError, "update agent failed")
 		return
@@ -299,16 +300,20 @@ func funcUpdateAgent(ctx context.Context, c *app.RequestContext) {
 
 // funcArchiveAgent 归档 Agent
 func funcArchiveAgent(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
 	finder := zorm.NewUpdateFinder(tableAgentsName).Append(
-		"status=0 WHERE id=? AND owner_user_id=?", c.Param("id"), currentUserId(c))
+		"status=0 WHERE id=? AND user_id=?", agent.Id, userId)
 	if _, err := execUpdate(ctx, finder); err != nil {
 		retError(c, http.StatusInternalServerError, "archive agent failed")
 		return
 	}
-	if agent, err := findAgentForUser(ctx, c.Param("id"), currentUserId(c)); err == nil {
-		if agentDir, dirErr := agentAbsoluteDir(agent); dirErr == nil {
-			_ = clearAgentKnowledgeLinks(agentDir)
-		}
+	if agentDir, dirErr := agentAbsoluteDir(agent); dirErr == nil {
+		_ = clearAgentKnowledgeLinks(agentDir)
 	}
 	retNoContent(c)
 }
@@ -316,7 +321,7 @@ func funcArchiveAgent(ctx context.Context, c *app.RequestContext) {
 // funcListKnowledgeBases 查询当前用户的知识库
 func funcListKnowledgeBases(ctx context.Context, c *app.RequestContext) {
 	finder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append(
-		"WHERE owner_user_id=? AND status=1 ORDER BY id", currentUserId(c))
+		"WHERE user_id=? AND status=1 ORDER BY id", currentUserId(c))
 	knowledgeBases := make([]KnowledgeBase, 0)
 	if err := zorm.Query(ctx, finder, &knowledgeBases, nil); err != nil {
 		retError(c, http.StatusInternalServerError, "query knowledge bases failed")
@@ -364,7 +369,7 @@ func funcCreateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 	}
 	kb := KnowledgeBase{
 		Id:          kbId,
-		OwnerUserId: userId,
+		UserId:      userId,
 		Name:        name,
 		Description: strings.TrimSpace(body.Description),
 		RootPath:    knowledgeBaseRootRelativePath(userId, kbId),
@@ -382,6 +387,12 @@ func funcCreateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 
 // funcUpdateKnowledgeBase 修改知识库名称和简介说明
 func funcUpdateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	kb, err := findKnowledgeBaseForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "knowledge base not found")
+		return
+	}
 	var body struct {
 		Name        *string `json:"name"`
 		Description *string `json:"description"`
@@ -409,28 +420,34 @@ func funcUpdateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 		retNoContent(c)
 		return
 	}
-	args = append(args, c.Param("id"), currentUserId(c))
+	args = append(args, kb.Id, userId)
 	finder := zorm.NewUpdateFinder(tableKnowledgeBasesName).Append(
-		strings.Join(clauses, ",")+" WHERE id=? AND owner_user_id=?", args...)
+		strings.Join(clauses, ",")+" WHERE id=? AND user_id=?", args...)
 	if _, err := execUpdate(ctx, finder); err != nil {
 		retError(c, http.StatusInternalServerError, "update knowledge base failed")
 		return
 	}
 	if body.Name != nil {
-		syncAgentsBoundToKnowledgeBase(ctx, c.Param("id"), currentUserId(c))
+		syncAgentsBoundToKnowledgeBase(ctx, kb.Id, userId)
 	}
 	retNoContent(c)
 }
 
 // funcArchiveKnowledgeBase 归档知识库
 func funcArchiveKnowledgeBase(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	kb, err := findKnowledgeBaseForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "knowledge base not found")
+		return
+	}
 	finder := zorm.NewUpdateFinder(tableKnowledgeBasesName).Append(
-		"status=0 WHERE id=? AND owner_user_id=?", c.Param("id"), currentUserId(c))
+		"status=0 WHERE id=? AND user_id=?", kb.Id, userId)
 	if _, err := execUpdate(ctx, finder); err != nil {
 		retError(c, http.StatusInternalServerError, "archive knowledge base failed")
 		return
 	}
-	syncAgentsBoundToKnowledgeBase(ctx, c.Param("id"), currentUserId(c))
+	syncAgentsBoundToKnowledgeBase(ctx, kb.Id, userId)
 	retNoContent(c)
 }
 
@@ -538,7 +555,7 @@ func funcAgentKnowledgeBases(ctx context.Context, c *app.RequestContext) {
 	}
 	boundIds := make([]string, 0)
 	boundFinder := zorm.NewSelectFinder(tableAgentKnowledgeBasesName, "knowledge_base_id").Append(
-		"WHERE agent_id=? AND owner_user_id=? ORDER BY created_at, knowledge_base_id", agent.Id, userId)
+		"WHERE agent_id=? AND user_id=? ORDER BY created_at, knowledge_base_id", agent.Id, userId)
 	if err := zorm.Query(ctx, boundFinder, &boundIds, nil); err != nil {
 		retError(c, http.StatusInternalServerError, "query knowledge bases failed")
 		return
@@ -577,7 +594,7 @@ func funcBindKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 	link := AgentKnowledgeBase{
 		AgentId:         agent.Id,
 		KnowledgeBaseId: kb.Id,
-		OwnerUserId:     userId,
+		UserId:          userId,
 		CreatedAt:       nowDBTime(),
 	}
 	if _, err := execInsert(ctx, &link); err != nil {
@@ -608,7 +625,7 @@ func funcUnbindKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	finder := zorm.NewDeleteFinder(tableAgentKnowledgeBasesName).Append(
-		"WHERE agent_id=? AND knowledge_base_id=? AND owner_user_id=?", agent.Id, c.Param("kb"), userId)
+		"WHERE agent_id=? AND knowledge_base_id=? AND user_id=?", agent.Id, c.Param("kb"), userId)
 	if _, err := execUpdate(ctx, finder); err != nil {
 		retError(c, http.StatusInternalServerError, "unbind knowledge base failed")
 		return
@@ -622,7 +639,7 @@ func funcUnbindKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 // agentKnowledgeBaseExists 判断绑定是否存在
 func agentKnowledgeBaseExists(ctx context.Context, agentId string, knowledgeBaseId string, userId string) bool {
 	finder := zorm.NewSelectFinder(tableAgentKnowledgeBasesName, "count(*)").Append(
-		"WHERE agent_id=? AND knowledge_base_id=? AND owner_user_id=?", agentId, knowledgeBaseId, userId)
+		"WHERE agent_id=? AND knowledge_base_id=? AND user_id=?", agentId, knowledgeBaseId, userId)
 	count := 0
 	if _, err := zorm.QueryRow(ctx, finder, &count); err != nil {
 		return false
@@ -740,7 +757,7 @@ func funcDeleteConversation(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	activeFinder := zorm.NewSelectFinder(tableAgentRunsName, "count(*)").Append(
-		"WHERE conversation_id=? AND status=1", conversation.Id)
+		"WHERE conversation_id=? AND user_id=? AND status=1", conversation.Id, userId)
 	activeCount := 0
 	if _, err := zorm.QueryRow(ctx, activeFinder, &activeCount); err != nil {
 		retError(c, http.StatusInternalServerError, "query conversation runs failed")
@@ -752,11 +769,11 @@ func funcDeleteConversation(ctx context.Context, c *app.RequestContext) {
 	}
 	_, err = zorm.Transaction(ctx, func(ctx context.Context) (interface{}, error) {
 		if _, err := zorm.UpdateFinder(ctx, zorm.NewDeleteFinder(tableMessagesName).Append(
-			"WHERE conversation_id=?", conversation.Id)); err != nil {
+			"WHERE conversation_id=? AND user_id=?", conversation.Id, userId)); err != nil {
 			return nil, err
 		}
 		if _, err := zorm.UpdateFinder(ctx, zorm.NewDeleteFinder(tableAgentRunsName).Append(
-			"WHERE conversation_id=? AND status=0", conversation.Id)); err != nil {
+			"WHERE conversation_id=? AND user_id=? AND status=0", conversation.Id, userId)); err != nil {
 			return nil, err
 		}
 		if _, err := zorm.UpdateFinder(ctx, zorm.NewDeleteFinder(tableConversationsName).Append(
@@ -799,7 +816,7 @@ func funcConversationMessages(ctx context.Context, c *app.RequestContext) {
 		limit = 100
 	}
 	finder := zorm.NewSelectFinder(tableMessagesName).Append(
-		"WHERE conversation_id=?", conversation.Id)
+		"WHERE conversation_id=? AND user_id=?", conversation.Id, userId)
 	if before := c.Query("before"); before != "" {
 		beforeCreatedAt, beforeId, ok := strings.Cut(before, "|")
 		if !ok || beforeCreatedAt == "" || beforeId == "" {
@@ -905,8 +922,14 @@ func funcCreateApiKey(ctx context.Context, c *app.RequestContext) {
 
 // funcRevokeApiKey 撤销 API Key
 func funcRevokeApiKey(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	apiKey, err := findApiKeyForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "api key not found")
+		return
+	}
 	finder := zorm.NewUpdateFinder(tableApiKeysName).Append(
-		"revoked_at=? WHERE id=? AND user_id=?", string(nowDBTime()), c.Param("id"), currentUserId(c))
+		"revoked_at=? WHERE id=? AND user_id=?", string(nowDBTime()), apiKey.Id, userId)
 	if _, err := execUpdate(ctx, finder); err != nil {
 		retError(c, http.StatusInternalServerError, "revoke api key failed")
 		return

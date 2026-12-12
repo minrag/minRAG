@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
  revoked_at TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS models (
- id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL UNIQUE, model_name TEXT NOT NULL,
+ id TEXT NOT NULL PRIMARY KEY, user_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL UNIQUE, model_name TEXT NOT NULL,
  base_url TEXT NOT NULL DEFAULT '', api_key TEXT NOT NULL DEFAULT '',
  reasoning_effort TEXT NOT NULL DEFAULT '', service_tier TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1))
 );
@@ -31,8 +31,8 @@ CREATE TABLE IF NOT EXISTS settings (
  approval_policy TEXT NOT NULL DEFAULT 'never', sandbox_policy TEXT NOT NULL DEFAULT 'danger-full-access',
  network_access INTEGER NOT NULL DEFAULT 1
 );
-INSERT INTO models (id, name, model_name, base_url, api_key, reasoning_effort)
-VALUES ('default-model', '全局默认模型', 'DeepSeek-V4.1-Flash-1017', 'https://api.moark.com/v1', '', 'high')
+INSERT INTO models (id, user_id, name, model_name, base_url, api_key, reasoning_effort)
+VALUES ('default-model', '', '全局默认模型', 'DeepSeek-V4.1-Flash-1017', 'https://api.moark.com/v1', '', 'high')
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO settings (id, server_port, timeout, jwt_secret, base_path, proxy, max_request_body_size,
  codex_executable, codex_standalone, markitdown, app_server_version, codex_home, model_id, approval_policy, sandbox_policy, network_access)
@@ -40,40 +40,40 @@ VALUES ('default-setting', ':738', 7200, 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS', '/'
  '', 1, '', '', 'minragdatadir/codex-app-server/codex-home', 'default-model', 'never', 'danger-full-access', 1)
 ON CONFLICT (id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS agents (
- id TEXT NOT NULL PRIMARY KEY, owner_user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
+ id TEXT NOT NULL PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
  instructions TEXT NOT NULL DEFAULT '', root_path TEXT NOT NULL UNIQUE,
  model_id TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
- UNIQUE (id, owner_user_id)
+ UNIQUE (id, user_id)
 );
 CREATE TABLE IF NOT EXISTS knowledge_bases (
- id TEXT NOT NULL PRIMARY KEY, owner_user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
+ id TEXT NOT NULL PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
  description TEXT NOT NULL DEFAULT '', root_path TEXT NOT NULL UNIQUE, status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
  files TEXT NOT NULL DEFAULT '[]' CHECK (json_type(files) = 'array'),
- UNIQUE (id, owner_user_id)
+ UNIQUE (id, user_id)
 );
 CREATE TABLE IF NOT EXISTS agent_knowledge_bases (
- agent_id TEXT NOT NULL, knowledge_base_id TEXT NOT NULL, owner_user_id TEXT NOT NULL,
+ agent_id TEXT NOT NULL, knowledge_base_id TEXT NOT NULL, user_id TEXT NOT NULL,
  created_at TEXT NOT NULL, PRIMARY KEY (agent_id, knowledge_base_id),
- FOREIGN KEY (agent_id, owner_user_id) REFERENCES agents(id, owner_user_id),
- FOREIGN KEY (knowledge_base_id, owner_user_id) REFERENCES knowledge_bases(id, owner_user_id)
+ FOREIGN KEY (agent_id, user_id) REFERENCES agents(id, user_id),
+ FOREIGN KEY (knowledge_base_id, user_id) REFERENCES knowledge_bases(id, user_id)
 );
 CREATE TABLE IF NOT EXISTS conversations (
  id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL, user_id TEXT NOT NULL,
  app_server_thread_id TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
- FOREIGN KEY (agent_id, user_id) REFERENCES agents(id, owner_user_id), UNIQUE (id, agent_id)
+ FOREIGN KEY (agent_id, user_id) REFERENCES agents(id, user_id), UNIQUE (id, agent_id)
 );
 CREATE TABLE IF NOT EXISTS messages (
  id TEXT NOT NULL PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
- app_server_item_id TEXT NOT NULL DEFAULT '', role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
+ user_id TEXT NOT NULL DEFAULT '', app_server_item_id TEXT NOT NULL DEFAULT '', role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS agent_runs (
  id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id), conversation_id TEXT NOT NULL DEFAULT '',
- api_request_id TEXT NOT NULL DEFAULT '', app_server_thread_id TEXT NOT NULL DEFAULT '', app_server_turn_id TEXT NOT NULL DEFAULT '',
+ user_id TEXT NOT NULL DEFAULT '', api_request_id TEXT NOT NULL DEFAULT '', app_server_thread_id TEXT NOT NULL DEFAULT '', app_server_turn_id TEXT NOT NULL DEFAULT '',
  model_id TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL CHECK (status IN (0, 1)), created_at TEXT NOT NULL,
  started_at TEXT NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '', error_summary TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS agents_owner_idx ON agents(owner_user_id, status);
-CREATE INDEX IF NOT EXISTS knowledge_bases_owner_idx ON knowledge_bases(owner_user_id, status);
+CREATE INDEX IF NOT EXISTS agents_owner_idx ON agents(user_id, status);
+CREATE INDEX IF NOT EXISTS knowledge_bases_owner_idx ON knowledge_bases(user_id, status);
 CREATE INDEX IF NOT EXISTS messages_conversation_idx ON messages(conversation_id, created_at, id);
 CREATE INDEX IF NOT EXISTS agent_runs_fifo_idx ON agent_runs(agent_id, status, created_at, id);
 CREATE UNIQUE INDEX IF NOT EXISTS conversations_thread_id_idx ON conversations(app_server_thread_id) WHERE app_server_thread_id <> '';
