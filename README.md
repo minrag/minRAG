@@ -1,45 +1,45 @@
 <img src="minragdatadir/public/minrag-logo.png" height="150px" />
 
-<a href="./README.md">English</a> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./AGENTS.md">Design</a>
+<a href="./README.md">English</a> | <a href="./README.zh-CN.md">简体中文</a> | <a href="./AGENTS.md">设计文档</a>
 
-## Agent Workspace, Powered by Codex App Server
+## 由 Codex App Server 驱动的智能体工作区
 
-minRAG is a compact agent workspace. Each user owns multiple agents; every agent has its own working directory, sessions and knowledge bases. Agent reasoning and conversation execution are delegated to the **Codex App Server** over JSON-RPC on stdio, while Go/Hertz/zorm provide authentication, ownership checks, persistence, knowledge base storage and the OpenAI-compatible API.
+minRAG 是一个简洁的智能体工作区。每个用户可以拥有多个智能体，每个智能体有独立的工作目录、会话和知识库。智能体的推理与会话执行由 **Codex App Server** 通过 stdio JSON-RPC 承担，Go/Hertz/zorm 负责认证、归属校验、持久化、知识库文件管理和 OpenAI 兼容接口。
 
-- Multi-user, multi-agent, multi-conversation. One FIFO queue per agent, different agents run concurrently.
-- A single deployment-level `CODEX_HOME`; every agent gets its own `cwd` under `minragdatadir/codex-app-server/agents/<agentID>`.
-- Knowledge bases are stored locally and owned by users; agents reference them through explicit links. Office files can be converted with MarkItDown.
-- OpenAI-compatible `/v1/models` and `/v1/chat/completions`, authenticated with application API keys.
-- SQLite by default, PostgreSQL supported with the same schema.
+- 多用户、多智能体、多会话。每个会话一个 FIFO 队列，同一会话串行，不同会话及不同 Agent 可并发执行，并带全局与单 Agent 并发上限。
+- 全部署共用一个 `CODEX_HOME`；每个 Agent 的 `cwd` 为 `minragdatadir/codex-app-server/agents/<agentID>`。
+- 知识库保存在本地，由用户拥有并通过关联关系供智能体使用。Office 文件可选 MarkItDown 转换。
+- 提供 OpenAI 兼容的 `/v1/models` 与 `/v1/chat/completions`，使用应用 API Key 认证。
+- 默认 SQLite，兼容 PostgreSQL，两套初始化 SQL 保持同一结构。
 
-## Requirements
+## 环境要求
 
-| Dependency | Version |
+| 依赖 | 版本 |
 | --- | --- |
-| Go | 1.27 (build baseline 1.27.4, CGO enabled) |
+| Go | 1.27（构建基线 1.27.4，启用 CGO） |
 | Node.js / npm | 22.22.0 / 10.9.4 |
-| Codex App Server | Windows x86_64 standalone  in `minragdatadir/codex-app-server/` |
-| MarkItDown | Optional, for `.docx`, `.xlsx`, `.pptx` conversion |
+| Codex App Server | Windows x86_64 独立版 ，位于 `minragdatadir/codex-app-server/` |
+| MarkItDown | 可选，用于转换 `.docx`、`.xlsx`、`.pptx` |
 
-## Quick Start
+## 快速开始
 
 ```powershell
-# 1. Initialize SQLite (or use minragdatadir/minrag.pgsql.sql with psql)
+# 1. 初始化 SQLite（PostgreSQL 使用 minragdatadir/minrag.pgsql.sql）
 sqlite3 .\minragdatadir\minrag.db ".bail on" ".read minragdatadir/minrag.sql"
 
-# 2. Build the frontend into minragdatadir/front
+# 2. 构建前端到 minragdatadir/front
 npm --prefix front ci
 npm --prefix front run build
 
-# 3. Run from the project root
+# 3. 在项目根目录启动
 go run .
 ```
 
-Open `http://127.0.0.1:738/`. The test administrator is `admin@admin.com` / `admin`; replace the password and `settings.jwt_secret` before deployment.
+访问 `http://127.0.0.1:738/`。测试管理员为 `admin@admin.com` / `admin`，正式部署前请修改密码与 `settings.jwt_secret`。
 
-## Configuration
+## 配置
 
-`minragdatadir/config.yaml` only defines the database connection. Missing file means the default SQLite connection.
+`minragdatadir/config.yaml` 只定义数据库连接，文件缺失时使用默认 SQLite 连接。
 
 ```yaml
 database:
@@ -52,44 +52,44 @@ database:
   slowSQLMillis: -1
 ```
 
-For PostgreSQL use `driverName: postgres`, `dialect: postgresql` and a deployment DSN. Global service settings live in the `settings` table (`id = 'default-setting'`); model providers live in `models`. Set the upstream credential before chatting:
+PostgreSQL 使用 `driverName: postgres`、`dialect: postgresql` 和部署方 DSN。全局服务配置在 `settings` 表（`id = 'default-setting'`），模型连接在 `models` 表。开始对话前先写入上游模型凭据：
 
 ```sql
-UPDATE models SET api_key = '<your-model-api-key>' WHERE id = 'default-model';
+UPDATE models SET api_key = '<模型服务 API Key>' WHERE id = 'default-model';
 ```
 
-See [AGENTS.md](./AGENTS.md) for every field.
+字段说明见 [AGENTS.md](./AGENTS.md)。
 
-## OpenAI-Compatible API
+## OpenAI 兼容接口
 
-Create an API key in the web UI, then call:
+在 Web 界面创建 API Key 后调用：
 
 ```bash
 curl http://127.0.0.1:738/v1/chat/completions \
   -H "Authorization: Bearer minrag_xxx" \
   -H "Content-Type: application/json" \
-  -d '{"model":"<agentID>","messages":[{"role":"user","content":"Hello"}]}'
+  -d '{"model":"<agentID>","messages":[{"role":"user","content":"你好"}]}'
 ```
 
-`GET /v1/models` lists the agents owned by the authenticated user.
+`GET /v1/models` 返回当前用户拥有的 Agent 列表。
 
-## Project Layout
+## 目录结构
 
 ```text
-main.go                  startup: config, database, settings, HTTP
-utilDB.go                zorm connection, config.yaml, transactions
-minragEntity.go          entities, table constants, knowledge file JSON
-auth.go / password.go    login, JWT, API keys, Argon2id
-routes.go / response.go  admin API and response envelope
-codex.go / runtimeSettings.go  App Server JSON-RPC adapter
-runs.go / runRoutes.go   per-agent FIFO queue, SSE, OpenAI compatibility
-agentDirectories.go      agent directory creation and path validation
-knowledgeFiles.go        knowledge base files and MarkItDown
-frontend.go              SPA and static assets
+main.go                  启动: 参数、数据库、全局设置、HTTP
+utilDB.go                zorm 连接、config.yaml、事务
+minragEntity.go          数据库实体、表名常量、文件元数据 JSON
+auth.go / password.go    登录、JWT、API Key、Argon2id
+routes.go / response.go  管理接口与响应
+codex.go / runtimeSettings.go  App Server JSON-RPC 适配
+runs.go / runRoutes.go   每个会话的 FIFO 队列、SSE、OpenAI 兼容
+agentDirectories.go      Agent 工作目录创建与路径校验
+knowledgeFiles.go        知识库文件与 MarkItDown
+frontend.go              单页应用与静态资源
 front/                   React + TypeScript + Tailwind 4 + shadcn/ui
-minragdatadir/           SQL, config, Codex binary, frontend build, user data
+minragdatadir/           SQL、配置、Codex 程序、前端产物、用户数据
 ```
 
-## License
+## 许可证
 
-GNU Affero General Public License v3.0. See [LICENSE](./LICENSE).
+GNU Affero General Public License v3.0，见 [LICENSE](./LICENSE)。

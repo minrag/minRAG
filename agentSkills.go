@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -31,6 +32,9 @@ const (
 	// maxAgentSkillSize Agent Skill 内容上限
 	maxAgentSkillSize = 64 << 10
 )
+
+// agentSkillFileMu 串行写入 Agent Skill 文件
+var agentSkillFileMu sync.Mutex
 
 // normalizeAgentSkill 校验 Agent Skill 内容
 func normalizeAgentSkill(value string) (string, error) {
@@ -62,6 +66,8 @@ func agentSkillFileContent(skill string) string {
 
 // writeAgentSkillFile 写入或移除 Agent 工作目录下的 SKILL.md
 func writeAgentSkillFile(agentDir string, skill string) error {
+	agentSkillFileMu.Lock()
+	defer agentSkillFileMu.Unlock()
 	skillDir := filepath.Join(agentDir, ".codex", "skills", agentSkillDirName)
 	if strings.TrimSpace(skill) == "" {
 		return os.RemoveAll(skillDir)

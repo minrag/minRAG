@@ -45,9 +45,6 @@ const (
 	tokenUserId   = "userId"
 	tokenUserRole = "userRole"
 
-	// 版本号
-	version = "v0.2.0"
-
 	// JWT 签发者
 	jwtIssuer = "minrag"
 	// 管理 JWT 有效期,单位秒(24小时)
@@ -63,12 +60,21 @@ const (
 	maxKnowledgeContextTotal = 64 << 10
 	// 回合执行超时默认值,单位秒
 	defaultTimeoutSeconds = 7200
-	// 单个回合的输入上限 64KiB
-	maxTurnContentSize = 64 << 10
-	// App Server 回复大小上限 2MiB
-	maxCodexReplySize = 2 << 20
+	// 单个回合的输入上限 512KiB
+	maxTurnContentSize = 512 << 10
+	// App Server 回复大小上限 10MiB
+	maxCodexReplySize = 10 << 20
+	// OpenAI 兼容接口的输入文本上限 1MiB
+	maxOpenAIInputSize = 1 << 20
 	// 每个 Agent 排队及运行任务总容量
-	maxRunQueueSize = 100
-	// OpenAI 兼容接口的输入文本上限
-	maxOpenAIInputSize = 256 << 10
+	maxRunQueueSize = 500
+	// 全局排队及运行任务总容量
+	maxGlobalRunQueueSize = 500
+	// 全局同时执行的回合上限
+	maxConcurrentRuns = 100
+	// 每个 Agent 同时执行的回合上限
+	maxAgentConcurrentRuns = 20
+
+	// 版本号
+	version = "v0.2.0"
 )

@@ -311,38 +311,154 @@ func (task *runTask) snapshot() (string, string, string) {
 	return task.state, task.text, task.errText
 }
 
-// agentQueue 单个 Agent 的 FIFO 队列
+// agentQueue 单个会话的 FIFO 队列
 type agentQueue struct {
 	mu      sync.Mutex
 	pending []*runTask
 	running bool
 }
 
-// runQueues 所有 Agent 的队列
+// taskCounter 排队及运行任务计数器
+type taskCounter struct {
+	mu    sync.Mutex
+	count int
+}
+
+func (counter *taskCounter) reserve(limit int) bool {
+	counter.mu.Lock()
+	defer counter.mu.Unlock()
+	if counter.count >= limit {
+		return false
+	}
+	counter.count++
+	return true
+}
+
+func (counter *taskCounter) release() {
+	counter.mu.Lock()
+	if counter.count > 0 {
+		counter.count--
+	}
+	counter.mu.Unlock()
+}
+
+// runPermitLimiter 控制同时执行的回合数
+type runPermitLimiter struct {
+	mu     sync.Mutex
+	global chan struct{}
+	agents map[string]chan struct{}
+}
+
+// newRunPermitLimiter 创建回合执行限流器
+func newRunPermitLimiter() *runPermitLimiter {
+	return &runPermitLimiter{
+		global: make(chan struct{}, maxConcurrentRuns),
+		agents: make(map[string]chan struct{}),
+	}
+}
+
+// agentSlot 返回 Agent 的执行槽位
+func (limiter *runPermitLimiter) agentSlot(agentId string) chan struct{} {
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	slot := limiter.agents[agentId]
+	if slot == nil {
+		slot = make(chan struct{}, maxAgentConcurrentRuns)
+		limiter.agents[agentId] = slot
+	}
+	return slot
+}
+
+// acquire 获取全局和 Agent 执行槽位
+func (limiter *runPermitLimiter) acquire(ctx context.Context, agentId string) bool {
+	select {
+	case limiter.global <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
+	slot := limiter.agentSlot(agentId)
+	select {
+	case slot <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		<-limiter.global
+		return false
+	}
+}
+
+// release 释放执行槽位
+func (limiter *runPermitLimiter) release(agentId string) {
+	slot := limiter.agentSlot(agentId)
+	select {
+	case <-slot:
+	default:
+	}
+	select {
+	case <-limiter.global:
+	default:
+	}
+}
+
+// runQueues 所有会话的队列
 var runQueues sync.Map
 
 // activeTasks 运行中的任务,按 runId 索引
 var activeTasks sync.Map
 
+// globalRunCounter 全局排队及运行任务计数
+var globalRunCounter taskCounter
+
+// agentRunCounters 每个 Agent 的排队及运行任务计数
+var agentRunCounters sync.Map
+
+// runPermits 全局和每个 Agent 的执行限流
+var runPermits = newRunPermitLimiter()
+
 // errQueueFull 队列已满
 var errQueueFull = errors.New("run queue is full")
 
-// enqueueRun 登记任务并加入 Agent 队列
+// runQueueKey 生成队列键,同一会话串行,不同会话并行
+func runQueueKey(task *runTask) string {
+	if task.conversation.Id == "" {
+		// OpenAI 兼容接口的临时 thread 按 Agent 串行
+		return task.agent.Id + "/api"
+	}
+	return task.agent.Id + "/conversation/" + task.conversation.Id
+}
+
+// reserveQueueSlot 预留 Agent 和全局排队容量
+func reserveQueueSlot(agentId string) bool {
+	if !globalRunCounter.reserve(maxGlobalRunQueueSize) {
+		return false
+	}
+	value, _ := agentRunCounters.LoadOrStore(agentId, &taskCounter{})
+	if !value.(*taskCounter).reserve(maxRunQueueSize) {
+		globalRunCounter.release()
+		return false
+	}
+	return true
+}
+
+// releaseQueueSlot 释放 Agent 和全局排队容量
+func releaseQueueSlot(agentId string) {
+	if value, ok := agentRunCounters.Load(agentId); ok {
+		value.(*taskCounter).release()
+	}
+	globalRunCounter.release()
+}
+
+// enqueueRun 登记任务并加入会话队列
 func enqueueRun(task *runTask) error {
-	value, _ := runQueues.LoadOrStore(task.agent.Id, &agentQueue{})
+	if !reserveQueueSlot(task.agent.Id) {
+		return errQueueFull
+	}
+	value, _ := runQueues.LoadOrStore(runQueueKey(task), &agentQueue{})
 	queue := value.(*agentQueue)
 
 	queue.mu.Lock()
-	active := len(queue.pending)
-	if queue.running {
-		active++
-	}
-	if active >= maxRunQueueSize {
-		queue.mu.Unlock()
-		return errQueueFull
-	}
 	if err := insertAgentRun(task.run); err != nil {
 		queue.mu.Unlock()
+		releaseQueueSlot(task.agent.Id)
 		return err
 	}
 	queue.pending = append(queue.pending, task)
@@ -355,7 +471,7 @@ func enqueueRun(task *runTask) error {
 	return nil
 }
 
-// worker 顺序执行单个 Agent 的任务
+// worker 顺序执行单个会话的任务
 func (queue *agentQueue) worker() {
 	for {
 		queue.mu.Lock()
@@ -368,8 +484,33 @@ func (queue *agentQueue) worker() {
 		queue.pending = queue.pending[1:]
 		queue.mu.Unlock()
 
-		executeRun(task)
+		queue.runTask(task)
 	}
+}
+
+// runTask 获取并发槽位后执行任务
+func (queue *agentQueue) runTask(task *runTask) {
+	if !runPermits.acquire(task.ctx, task.agent.Id) {
+		finishCancelledQueuedTask(task)
+		releaseQueueSlot(task.agent.Id)
+		return
+	}
+	defer runPermits.release(task.agent.Id)
+	defer releaseQueueSlot(task.agent.Id)
+	executeRun(task)
+}
+
+// finishCancelledQueuedTask 结束排队期间被取消的任务
+func finishCancelledQueuedTask(task *runTask) {
+	activeTasks.Delete(task.run.Id)
+	task.mu.Lock()
+	reason := task.cancelReason
+	task.mu.Unlock()
+	if reason == "" {
+		reason = "cancelled"
+	}
+	updateRunFinished(task.run.Id, reason)
+	task.finish(runStateCancelled, "", reason)
 }
 
 // insertAgentRun 写入任务台账

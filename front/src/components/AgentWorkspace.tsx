@@ -87,6 +87,24 @@ function isTerminal(state: string) {
   return state === "completed" || state === "failed" || state === "cancelled"
 }
 
+type RunView = {
+  activeRun: ActiveRun | null
+  draft: string
+  reasoning: string
+  steps: RunStep[]
+  streaming: boolean
+  error: string
+}
+
+const emptyRunView: RunView = {
+  activeRun: null,
+  draft: "",
+  reasoning: "",
+  steps: [],
+  streaming: false,
+  error: "",
+}
+
 export function AgentWorkspace({
   agent,
   onBack,
@@ -103,13 +121,9 @@ export function AgentWorkspace({
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [linkedKbs, setLinkedKbs] = useState<{ id: string; name: string }[]>([])
   const [allKbs, setAllKbs] = useState<KnowledgeBase[]>([])
-  const [activeRun, setActiveRun] = useState<ActiveRun | null>(null)
+  const [runViews, setRunViews] = useState<Record<string, RunView>>({})
   const [input, setInput] = useState("")
-  const [draft, setDraft] = useState("")
-  const [reasoning, setReasoning] = useState("")
-  const [steps, setSteps] = useState<RunStep[]>([])
-  const [streaming, setStreaming] = useState(false)
-  const [error, setError] = useState("")
+  const [pageError, setPageError] = useState("")
   const [loadingMessages, setLoadingMessages] = useState(false)
   const [tab, setTab] = useState<"chat" | "files">("chat")
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -123,37 +137,69 @@ export function AgentWorkspace({
   const [settingsSkill, setSettingsSkill] = useState(agent.skill)
   const [settingsModel, setSettingsModel] = useState(agent.model_id || "default")
   const [saving, setSaving] = useState(false)
-  const revealTimerRef = useRef<number | null>(null)
+  const revealTimersRef = useRef<Record<string, number>>({})
+  const conversationIdRef = useRef("")
+  const inFlightRef = useRef<Set<string>>(new Set())
 
   const linkedIds = useMemo(() => new Set(linkedKbs.map((kb) => kb.id)), [linkedKbs])
+  const currentView = conversation ? runViews[conversation.id] ?? emptyRunView : emptyRunView
+  const activeRun = currentView.activeRun
+  const draft = currentView.draft
+  const reasoning = currentView.reasoning
+  const steps = currentView.steps
+  const streaming = currentView.streaming
+  const error = pageError || currentView.error
+
+  useEffect(() => {
+    conversationIdRef.current = conversation?.id ?? ""
+    setPageError("")
+  }, [conversation])
+
+  const updateRunView = useCallback((conversationId: string, updater: (view: RunView) => RunView) => {
+    setRunViews((previous) => ({
+      ...previous,
+      [conversationId]: updater(previous[conversationId] ?? emptyRunView),
+    }))
+  }, [])
 
   const loadMessages = useCallback(
     async (conversationId: string) => {
-      setLoadingMessages(true)
+      const selected = conversationIdRef.current === conversationId
+      if (selected) setLoadingMessages(true)
       try {
         const list = await api.messages(currentAgent.id, conversationId)
-        setMessages(list)
+        if (conversationIdRef.current === conversationId) {
+          setMessages(list)
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "加载消息失败")
+        if (conversationIdRef.current === conversationId) {
+          updateRunView(conversationId, (view) => ({
+            ...view,
+            error: err instanceof Error ? err.message : "加载消息失败",
+          }))
+        }
       } finally {
-        setLoadingMessages(false)
+        if (conversationIdRef.current === conversationId) {
+          setLoadingMessages(false)
+        }
       }
     },
-    [currentAgent.id],
+    [currentAgent.id, updateRunView],
   )
 
   const refreshActiveRun = useCallback(
     async (conversationId: string): Promise<ActiveRun | null> => {
       try {
         const runs = await api.activeTurns(currentAgent.id, conversationId)
-        setActiveRun(runs[0] ?? null)
-        return runs[0] ?? null
+        const run = runs[0] ?? null
+        updateRunView(conversationId, (view) => ({ ...view, activeRun: run }))
+        return run
       } catch {
-        setActiveRun(null)
+        updateRunView(conversationId, (view) => ({ ...view, activeRun: null }))
         return null
       }
     },
-    [currentAgent.id],
+    [currentAgent.id, updateRunView],
   )
 
   useEffect(() => {
@@ -178,45 +224,47 @@ export function AgentWorkspace({
   useEffect(() => {
     if (!conversation) {
       setMessages([])
-      setActiveRun(null)
-      setReasoning("")
-      setSteps([])
+      setLoadingMessages(false)
       return
     }
-    setReasoning("")
-    setSteps([])
     void loadMessages(conversation.id)
     void refreshActiveRun(conversation.id)
   }, [conversation, loadMessages, refreshActiveRun])
 
   useEffect(() => {
     return () => {
-      if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current)
+      for (const timer of Object.values(revealTimersRef.current)) {
+        window.clearTimeout(timer)
+      }
+      revealTimersRef.current = {}
     }
   }, [])
 
   useEffect(() => {
     if (!activeRun || !conversation) return
+    const conversationId = conversation.id
     const timer = window.setInterval(() => {
-      void refreshActiveRun(conversation.id).then((run) => {
-        if (!run) void loadMessages(conversation.id)
+      void refreshActiveRun(conversationId).then((run) => {
+        if (!run) void loadMessages(conversationId)
       })
     }, 3000)
     return () => window.clearInterval(timer)
   }, [activeRun, conversation, refreshActiveRun, loadMessages])
 
   // 部分 Responses 服务不产生增量事件,拿到终态文本时逐段展示,避免整段突然出现
-  function revealText(text: string): Promise<void> {
+  function revealText(conversationId: string, text: string): Promise<void> {
     return new Promise((resolve) => {
+      const existing = revealTimersRef.current[conversationId]
+      if (existing !== undefined) window.clearTimeout(existing)
       let index = 0
       const step = Math.max(1, Math.ceil(text.length / 120))
       const tick = () => {
         index = Math.min(text.length, index + step)
-        setDraft(text.slice(0, index))
+        updateRunView(conversationId, (view) => ({ ...view, draft: text.slice(0, index) }))
         if (index < text.length) {
-          revealTimerRef.current = window.setTimeout(tick, 16)
+          revealTimersRef.current[conversationId] = window.setTimeout(tick, 16)
         } else {
-          revealTimerRef.current = null
+          delete revealTimersRef.current[conversationId]
           resolve()
         }
       }
@@ -235,12 +283,24 @@ export function AgentWorkspace({
 
   async function sendMessage() {
     const content = input.trim()
-    if (!content || streaming) return
-    setError("")
-    setStreaming(true)
+    const selectedId = conversation?.id ?? ""
+    const guardKey = selectedId || "__new__"
+    if (!content || inFlightRef.current.has(guardKey) || (selectedId && runViews[selectedId]?.streaming)) return
+    inFlightRef.current.add(guardKey)
+    setPageError("")
     setInput("")
-    setReasoning("")
-    setSteps([])
+    let target = conversation
+    let conversationId = target?.id ?? ""
+    if (conversationId) {
+      updateRunView(conversationId, (view) => ({
+        ...view,
+        draft: "",
+        reasoning: "",
+        steps: [],
+        streaming: true,
+        error: "",
+      }))
+    }
     const optimistic: ChatMessage = {
       id: `local-${Date.now()}`,
       role: "user",
@@ -249,13 +309,20 @@ export function AgentWorkspace({
     }
     setMessages((previous) => [...previous, optimistic])
     try {
-      let target = conversation
       if (!target) {
         target = await api.createConversation(currentAgent.id, content.slice(0, 24))
+        conversationId = target.id
         setConversation(target)
         setConversations((previous) => [target as Conversation, ...previous])
       }
-      const conversationId = target.id
+      updateRunView(conversationId, (view) => ({
+        ...view,
+        draft: "",
+        reasoning: "",
+        steps: [],
+        streaming: true,
+        error: "",
+      }))
       let draftText = ""
       let finalText = ""
       let sawDelta = false
@@ -267,62 +334,79 @@ export function AgentWorkspace({
           if (event.state === "running" && event.delta) {
             sawDelta = true
             draftText += event.delta
-            setDraft(draftText)
+            updateRunView(conversationId, (view) => ({ ...view, draft: draftText }))
           }
           if (event.reasoning_delta) {
-            setReasoning((previous) => previous + (event.reasoning_delta ?? ""))
+            updateRunView(conversationId, (view) => ({
+              ...view,
+              reasoning: view.reasoning + (event.reasoning_delta ?? ""),
+            }))
           }
           if (event.reasoning !== undefined) {
-            setReasoning(event.reasoning)
+            updateRunView(conversationId, (view) => ({ ...view, reasoning: event.reasoning ?? "" }))
           }
           if (event.step) {
-            setSteps((previous) => upsertRunStep(previous, event.step as RunStep))
+            updateRunView(conversationId, (view) => ({
+              ...view,
+              steps: upsertRunStep(view.steps, event.step as RunStep),
+            }))
           }
           if (event.steps) {
-            setSteps(event.steps)
+            updateRunView(conversationId, (view) => ({ ...view, steps: event.steps ?? [] }))
           }
-          if (event.state === "queued") {
-            setActiveRun({ id: event.id, state: event.state })
-          }
-          if (event.state === "running") {
-            setActiveRun({ id: event.id, state: event.state })
+          if (event.state === "queued" || event.state === "running") {
+            updateRunView(conversationId, (view) => ({
+              ...view,
+              activeRun: { id: event.id, state: event.state },
+            }))
           }
           if (isTerminal(event.state)) {
-            setActiveRun(null)
+            updateRunView(conversationId, (view) => ({
+              ...view,
+              activeRun: null,
+              error: event.state === "completed" ? view.error : event.error || "回合执行失败",
+            }))
             if (event.text) {
               if (sawDelta) {
-                setDraft(event.text)
+                updateRunView(conversationId, (view) => ({ ...view, draft: event.text ?? "" }))
               } else {
                 finalText = event.text
               }
-            }
-            if (event.state !== "completed") {
-              setError(event.error || "回合执行失败")
             }
           }
         },
       )
       if (finalText) {
-        await revealText(finalText)
+        await revealText(conversationId, finalText)
       }
       await loadMessages(conversationId)
-      setDraft("")
+      updateRunView(conversationId, (view) => ({ ...view, draft: "" }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : "发送失败")
-      setInput((previous) => previous || content)
+      const message = err instanceof Error ? err.message : "发送失败"
+      if (conversationId) {
+        updateRunView(conversationId, (view) => ({ ...view, error: message, streaming: false }))
+      } else {
+        setPageError(message)
+      }
+      if (conversationIdRef.current === conversationId) {
+        setInput((previous) => previous || content)
+      }
     } finally {
-      setStreaming(false)
-      if (conversation) void refreshActiveRun(conversation.id)
-      setDraft("")
+      inFlightRef.current.delete(guardKey)
+      if (conversationId) {
+        updateRunView(conversationId, (view) => ({ ...view, streaming: false }))
+        void refreshActiveRun(conversationId)
+      }
     }
   }
 
   async function cancelActiveRun() {
-    if (!activeRun) return
+    if (!activeRun || !conversation) return
+    const conversationId = conversation.id
     try {
       await api.cancelRun(currentAgent.id, activeRun.id)
       toast.success("已请求取消任务")
-      setActiveRun(null)
+      updateRunView(conversationId, (view) => ({ ...view, activeRun: null }))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "取消失败")
     }

@@ -18,9 +18,65 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
 )
+
+// TestRunQueueKeySeparatesConversations 不同会话使用独立队列,同一会话保持串行
+func TestRunQueueKeySeparatesConversations(t *testing.T) {
+	a := newRunTask(Agent{Id: "agent-1"}, Conversation{Id: "conversation-1"}, "user-1", "a", false)
+	b := newRunTask(Agent{Id: "agent-1"}, Conversation{Id: "conversation-2"}, "user-1", "b", false)
+	if runQueueKey(a) == runQueueKey(b) {
+		t.Fatal("不同会话不应共用队列")
+	}
+	same := newRunTask(Agent{Id: "agent-1"}, Conversation{Id: "conversation-1"}, "user-1", "c", false)
+	if runQueueKey(a) != runQueueKey(same) {
+		t.Fatal("同一会话必须共用队列")
+	}
+	api := newRunTask(Agent{Id: "agent-1"}, Conversation{}, "user-1", "d", true)
+	if runQueueKey(api) == runQueueKey(a) {
+		t.Fatal("临时请求不应进入应用会话队列")
+	}
+}
+
+// TestTaskCounterReserve 验证任务计数上限
+func TestTaskCounterReserve(t *testing.T) {
+	counter := &taskCounter{}
+	if !counter.reserve(2) || !counter.reserve(2) {
+		t.Fatal("前两个任务应预留成功")
+	}
+	if counter.reserve(2) {
+		t.Fatal("超过上限仍预留成功")
+	}
+	counter.release()
+	if !counter.reserve(2) {
+		t.Fatal("释放后应能重新预留")
+	}
+}
+
+// TestRunPermitLimiter 验证 Agent 执行并发上限
+func TestRunPermitLimiter(t *testing.T) {
+	limiter := newRunPermitLimiter()
+	ctx := context.Background()
+	for index := 0; index < maxAgentConcurrentRuns; index++ {
+		if !limiter.acquire(ctx, "agent-1") {
+			t.Fatalf("第 %d 个槽位获取失败", index)
+		}
+	}
+	blocked, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	if limiter.acquire(blocked, "agent-1") {
+		t.Fatal("超过 Agent 并发上限仍获取成功")
+	}
+	limiter.release("agent-1")
+	if !limiter.acquire(ctx, "agent-1") {
+		t.Fatal("释放后应能重新获取槽位")
+	}
+	for index := 0; index < maxAgentConcurrentRuns; index++ {
+		limiter.release("agent-1")
+	}
+}
 
 // TestRunTaskReasoningAndStepEvents 验证推理和工具步骤进入 SSE 事件和终态
 func TestRunTaskReasoningAndStepEvents(t *testing.T) {
