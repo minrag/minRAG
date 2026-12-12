@@ -20,11 +20,11 @@ package main
 import "testing"
 
 // seedPasswordHash 初始化 SQL 中写入的 Argon2id 哈希
-const seedPasswordHash = "$argon2id$v=19$m=65536,t=3,p=2$gNLsc4PoOAY2v8o8Cfu3xA$K9/r0X+JRWCJLx3qZW2g8bhwuWIlc0NOybtbAMQm8fY"
+const seedPasswordHash = "$argon2id$v=19$m=65536,t=3,p=2$mzDK3zRHSmn0Xv26ejrAdw$9Ame+DWVcZZDvZHXEmA082GkoOOCdFQEWjCrVPZ1X5g"
 
 // TestVerifySeedPassword 验证初始化 SQL 中的管理员密码
 func TestVerifySeedPassword(t *testing.T) {
-	if !verifyPassword("minRAG-Test-Admin!", seedPasswordHash) {
+	if !verifyPassword("admin", seedPasswordHash) {
 		t.Fatal("初始化 SQL 中的管理员密码校验失败")
 	}
 	if verifyPassword("wrong-password", seedPasswordHash) {

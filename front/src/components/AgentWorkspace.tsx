@@ -121,7 +121,7 @@ export function AgentWorkspace({
   const [linkSelection, setLinkSelection] = useState<string[]>([])
   const [settingsName, setSettingsName] = useState(agent.name)
   const [settingsInstructions, setSettingsInstructions] = useState(agent.instructions)
-  const [settingsModel, setSettingsModel] = useState(agent.model_profile_id || "default")
+  const [settingsModel, setSettingsModel] = useState(agent.model_id || "default")
   const [saving, setSaving] = useState(false)
   const revealTimerRef = useRef<number | null>(null)
 
@@ -357,13 +357,13 @@ export function AgentWorkspace({
       await api.updateAgent(currentAgent.id, {
         name: settingsName.trim(),
         instructions: settingsInstructions,
-        model_profile_id: settingsModel === "default" ? "" : settingsModel,
+        model_id: settingsModel === "default" ? "" : settingsModel,
       })
       const updated: Agent = {
         ...currentAgent,
         name: settingsName.trim(),
         instructions: settingsInstructions,
-        model_profile_id: settingsModel === "default" ? "" : settingsModel,
+        model_id: settingsModel === "default" ? "" : settingsModel,
       }
       setCurrentAgent(updated)
       onUpdated(updated)
@@ -406,7 +406,7 @@ export function AgentWorkspace({
     }
   }
 
-  const modelName = models.find((model) => model.id === currentAgent.model_profile_id)?.name
+  const modelName = models.find((model) => model.id === currentAgent.model_id)?.name
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-4">

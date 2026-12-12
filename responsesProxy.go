@@ -61,7 +61,7 @@ func startResponsesProxy(baseURL string) (*responsesProxy, string, error) {
 			req.Header.Del("Accept-Encoding")
 		},
 		Transport: &http.Transport{
-			Proxy:               http.ProxyFromEnvironment,
+			Proxy:               proxyForRequest,
 			DisableCompression:  true,
 			ForceAttemptHTTP2:   true,
 			MaxIdleConns:        16,

@@ -202,16 +202,13 @@ type Setting struct {
 	// Timeout Codex 回合执行超时,单位秒
 	Timeout int `column:"timeout" json:"timeout"`
 
-	// JwttokenKey JWT 存储预留字段
-	JwttokenKey string `column:"jwttoken_key" json:"jwttoken_key"`
-
 	// JwtSecret JWT 签发密钥
 	JwtSecret string `column:"jwt_secret" json:"-"`
 
 	// BasePath 页面、静态资源和 API 路由前缀
 	BasePath string `column:"base_path" json:"base_path"`
 
-	// Proxy 存储预留字段
+	// Proxy 全局网络请求代理,空字符串表示使用系统环境代理
 	Proxy string `column:"proxy" json:"proxy"`
 
 	// MaxRequestBodySize Hertz 请求体上限
@@ -232,17 +229,17 @@ type Setting struct {
 	// CodexHome Codex 数据目录
 	CodexHome string `column:"codex_home" json:"codex_home"`
 
-	// DefaultModelId 全局默认模型
-	DefaultModelId string `column:"default_model_id" json:"default_model_id"`
+	// ModelId 全局默认模型
+	ModelId string `column:"model_id" json:"model_id"`
 
 	// ApprovalPolicy 审批策略,后端固定为 never
 	ApprovalPolicy string `column:"approval_policy" json:"approval_policy"`
 
-	// SandboxPolicy 沙箱策略,默认 read-only,可通过 settings 放宽
+	// SandboxPolicy 沙箱策略,默认 danger-full-access,可通过 settings 调整
 	SandboxPolicy string `column:"sandbox_policy" json:"sandbox_policy"`
 
-	// ProviderConfigRef Provider 配置引用,存储预留字段
-	ProviderConfigRef string `column:"provider_config_ref" json:"provider_config_ref"`
+	// NetworkAccess 沙箱是否允许网络访问
+	NetworkAccess bool `column:"network_access" json:"network_access"`
 }
 
 // GetTableName 获取表名称
@@ -274,8 +271,8 @@ type Agent struct {
 	// RootPath 工作目录,相对于 minragdatadir
 	RootPath string `column:"root_path" json:"root_path"`
 
-	// ModelProfileId 模型预设,空字符串表示使用全局默认模型
-	ModelProfileId string `column:"model_profile_id" json:"model_profile_id"`
+	// ModelId 模型预设,空字符串表示使用全局默认模型
+	ModelId string `column:"model_id" json:"model_id"`
 
 	// Status 状态 禁用/归档(0),活跃(1)
 	Status int `column:"status" json:"status"`
@@ -545,8 +542,8 @@ type AgentRun struct {
 	// AppServerTurnId App Server 回合 ID
 	AppServerTurnId string `column:"app_server_turn_id" json:"app_server_turn_id"`
 
-	// ModelProfileId 使用的模型预设
-	ModelProfileId string `column:"model_profile_id" json:"model_profile_id"`
+	// ModelId 使用的模型预设
+	ModelId string `column:"model_id" json:"model_id"`
 
 	// Status 状态 待执行或执行中(1),已结束(0)
 	Status int `column:"status" json:"status"`

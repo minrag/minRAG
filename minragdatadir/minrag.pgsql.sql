@@ -3,10 +3,10 @@ CREATE TABLE IF NOT EXISTS users (
  system_role TEXT NOT NULL CHECK (system_role IN ('admin', 'user')),
  status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)), created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL
 );
--- 默认测试管理员，登录邮箱 admin@admin.com，密码 minRAG-Test-Admin!
+-- 默认测试管理员，登录邮箱 admin@admin.com，密码 admin
 -- 正式部署前请替换此测试密码。重复执行脚本会保留已有账号。
 INSERT INTO users (id, email, password_hash, system_role, status, created_at)
-VALUES ('admin', 'admin@admin.com', '$argon2id$v=19$m=65536,t=3,p=2$gNLsc4PoOAY2v8o8Cfu3xA$K9/r0X+JRWCJLx3qZW2g8bhwuWIlc0NOybtbAMQm8fY', 'admin', 1, CURRENT_TIMESTAMP)
+VALUES ('admin', 'admin@admin.com', '$argon2id$v=19$m=65536,t=3,p=2$mzDK3zRHSmn0Xv26ejrAdw$9Ame+DWVcZZDvZHXEmA082GkoOOCdFQEWjCrVPZ1X5g', 'admin', 1, CURRENT_TIMESTAMP)
 ON CONFLICT DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -21,28 +21,28 @@ CREATE TABLE IF NOT EXISTS models (
 );
 CREATE TABLE IF NOT EXISTS settings (
  id TEXT NOT NULL PRIMARY KEY CHECK (id = 'default-setting'), server_port TEXT NOT NULL DEFAULT ':738',
- timeout INTEGER NOT NULL DEFAULT 7200, jwttoken_key TEXT NOT NULL DEFAULT 'jwttoken',
+ timeout INTEGER NOT NULL DEFAULT 7200,
  jwt_secret TEXT NOT NULL DEFAULT 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS',
  base_path TEXT NOT NULL DEFAULT '/', proxy TEXT NOT NULL DEFAULT '',
  max_request_body_size INTEGER NOT NULL DEFAULT 20971520,
  codex_executable TEXT NOT NULL DEFAULT '', codex_standalone BOOLEAN NOT NULL DEFAULT TRUE,
  markitdown TEXT NOT NULL DEFAULT '', app_server_version TEXT NOT NULL DEFAULT '', codex_home TEXT NOT NULL,
- default_model_id TEXT NOT NULL DEFAULT '',
- approval_policy TEXT NOT NULL DEFAULT 'never', sandbox_policy TEXT NOT NULL DEFAULT 'read-only',
- provider_config_ref TEXT NOT NULL DEFAULT ''
+ model_id TEXT NOT NULL DEFAULT '',
+ approval_policy TEXT NOT NULL DEFAULT 'never', sandbox_policy TEXT NOT NULL DEFAULT 'danger-full-access',
+ network_access BOOLEAN NOT NULL DEFAULT TRUE
 );
 INSERT INTO models (id, name, model_name, base_url, api_key, reasoning_effort)
 VALUES ('default-model', '全局默认模型', 'DeepSeek-V4.1-Flash-1017', 'https://api.moark.com/v1', '', 'high')
 ON CONFLICT (id) DO NOTHING;
-INSERT INTO settings (id, server_port, timeout, jwttoken_key, jwt_secret, base_path, proxy, max_request_body_size,
- codex_executable, codex_standalone, markitdown, app_server_version, codex_home, default_model_id, approval_policy, sandbox_policy, provider_config_ref)
-VALUES ('default-setting', ':738', 7200, 'jwttoken', 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS', '/', '', 20971520,
- '', TRUE, '', '', 'minragdatadir/codex-app-server/codex-home', 'default-model', 'never', 'read-only', '')
+INSERT INTO settings (id, server_port, timeout, jwt_secret, base_path, proxy, max_request_body_size,
+ codex_executable, codex_standalone, markitdown, app_server_version, codex_home, model_id, approval_policy, sandbox_policy, network_access)
+VALUES ('default-setting', ':738', 7200, 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS', '/', '', 20971520,
+ '', TRUE, '', '', 'minragdatadir/codex-app-server/codex-home', 'default-model', 'never', 'danger-full-access', TRUE)
 ON CONFLICT (id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS agents (
  id TEXT NOT NULL PRIMARY KEY, owner_user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
  instructions TEXT NOT NULL DEFAULT '', root_path TEXT NOT NULL UNIQUE,
- model_profile_id TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
+ model_id TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
  UNIQUE (id, owner_user_id)
 );
 CREATE TABLE IF NOT EXISTS knowledge_bases (
@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE TABLE IF NOT EXISTS agent_runs (
  id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id), conversation_id TEXT NOT NULL DEFAULT '',
  api_request_id TEXT NOT NULL DEFAULT '', app_server_thread_id TEXT NOT NULL DEFAULT '', app_server_turn_id TEXT NOT NULL DEFAULT '',
- model_profile_id TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL CHECK (status IN (0, 1)), created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
+ model_id TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL CHECK (status IN (0, 1)), created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL,
  started_at TEXT NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT '', error_summary TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS agents_owner_idx ON agents(owner_user_id, status);

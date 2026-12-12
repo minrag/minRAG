@@ -17,7 +17,12 @@
 
 package main
 
-import "testing"
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+)
 
 // TestNormalizeApprovalPolicy 验证审批策略校验
 func TestNormalizeApprovalPolicy(t *testing.T) {
@@ -59,17 +64,107 @@ func TestNormalizeSandboxPolicy(t *testing.T) {
 	}
 }
 
-// TestCodexPolicies 验证回合使用的策略映射
+// TestParseProxyURL 验证全局代理地址解析
+func TestParseProxyURL(t *testing.T) {
+	cases := []struct {
+		input      string
+		wantNil    bool
+		wantErr    bool
+		wantScheme string
+	}{
+		{"", true, false, ""},
+		{"127.0.0.1:7890", false, false, "http"},
+		{"http://proxy.local:8080", false, false, "http"},
+		{"https://proxy.local:8443", false, false, "https"},
+		{"socks5://127.0.0.1:1080", false, false, "socks5"},
+		{"ftp://proxy.local:21", false, true, ""},
+		{"http://", false, true, ""},
+	}
+	for _, item := range cases {
+		parsed, err := parseProxyURL(item.input)
+		if item.wantErr {
+			if err == nil {
+				t.Fatalf("parseProxyURL(%q) 应返回错误", item.input)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("parseProxyURL(%q) 错误: %v", item.input, err)
+		}
+		if item.wantNil {
+			if parsed != nil {
+				t.Fatalf("parseProxyURL(%q) 应为 nil", item.input)
+			}
+			continue
+		}
+		if parsed == nil || parsed.Scheme != item.wantScheme {
+			t.Fatalf("parseProxyURL(%q)=%+v want scheme %q", item.input, parsed, item.wantScheme)
+		}
+	}
+}
+
+// TestProxyEnvironmentAndRequest 验证代理环境变量和本机绕过
+func TestProxyEnvironmentAndRequest(t *testing.T) {
+	oldProxy := configuredProxyURL
+	defer func() {
+		configuredProxyURL = oldProxy
+	}()
+
+	proxyURL, err := url.Parse("http://127.0.0.1:7890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configuredProxyURL = proxyURL
+
+	env := proxyEnvironment()
+	joined := strings.Join(env, "\n")
+	for _, expected := range []string{"HTTP_PROXY=http://127.0.0.1:7890", "HTTPS_PROXY=http://127.0.0.1:7890", "NO_PROXY="} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("代理环境缺少 %s: %v", expected, env)
+		}
+	}
+	if !strings.Contains(joined, "127.0.0.1") || !strings.Contains(joined, "localhost") {
+		t.Fatalf("NO_PROXY 未包含本机地址: %v", env)
+	}
+
+	request, _ := http.NewRequest(http.MethodGet, "https://example.com/v1/responses", nil)
+	got, err := proxyForRequest(request)
+	if err != nil || got == nil || got.String() != proxyURL.String() {
+		t.Fatalf("外部请求代理异常: %+v %v", got, err)
+	}
+	loopback, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:3001/v1/responses", nil)
+	got, err = proxyForRequest(loopback)
+	if err != nil || got != nil {
+		t.Fatalf("本机请求不应走代理: %+v %v", got, err)
+	}
+
+	replaced := appendProxyEnvironment([]string{"HTTP_PROXY=http://old", "PATH=/bin"})
+	count := 0
+	for _, item := range replaced {
+		if strings.HasPrefix(item, "HTTP_PROXY=") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("HTTP_PROXY 未正确替换: %v", replaced)
+	}
+	if !strings.Contains(strings.Join(replaced, "\n"), "PATH=/bin") {
+		t.Fatalf("普通环境变量被丢弃: %v", replaced)
+	}
+}
 func TestCodexPolicies(t *testing.T) {
 	oldApproval := settings.ApprovalPolicy
 	oldSandbox := settings.SandboxPolicy
+	oldNetworkAccess := settings.NetworkAccess
 	defer func() {
 		settings.ApprovalPolicy = oldApproval
 		settings.SandboxPolicy = oldSandbox
+		settings.NetworkAccess = oldNetworkAccess
 	}()
 
 	settings.ApprovalPolicy = ""
 	settings.SandboxPolicy = ""
+	settings.NetworkAccess = true
 	if got := codexApprovalPolicy(); got != "never" {
 		t.Fatalf("默认审批策略异常: %q", got)
 	}
@@ -86,8 +181,12 @@ func TestCodexPolicies(t *testing.T) {
 	if got := policy["type"]; got != "dangerFullAccess" {
 		t.Fatalf("danger-full-access 映射异常: %v", got)
 	}
-	if got := policy["networkAccess"]; got != false {
-		t.Fatalf("网络访问应保持关闭: %v", got)
+	if got := policy["networkAccess"]; got != true {
+		t.Fatalf("网络访问应为 true: %v", got)
+	}
+	settings.NetworkAccess = false
+	if got := codexSandboxPolicy()["networkAccess"]; got != false {
+		t.Fatalf("网络访问应为 false: %v", got)
 	}
 	settings.ApprovalPolicy = "never"
 	if got := codexApprovalPolicy(); got != "never" {

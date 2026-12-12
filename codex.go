@@ -220,7 +220,8 @@ func startCodexClient(req codexTurnRequest) (*codexClient, error) {
 
 	cmd := exec.Command(executable, args...)
 	cmd.Dir = req.Cwd
-	env := append(os.Environ(), "CODEX_HOME="+req.CodexHome)
+	env := appendProxyEnvironment(os.Environ())
+	env = append(env, "CODEX_HOME="+req.CodexHome)
 	if req.Model.ApiKey != "" {
 		env = append(env, "MINRAG_CODEX_API_KEY="+req.Model.ApiKey)
 	}
@@ -816,7 +817,7 @@ func codexSandboxPolicy() map[string]interface{} {
 	case "danger-full-access":
 		sandboxType = "dangerFullAccess"
 	}
-	return map[string]interface{}{"type": sandboxType, "networkAccess": false}
+	return map[string]interface{}{"type": sandboxType, "networkAccess": settings.NetworkAccess}
 }
 
 // maxCodexStepDetail 单个工具步骤展示内容的大小上限

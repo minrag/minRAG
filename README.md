@@ -35,7 +35,7 @@ npm --prefix front run build
 go run .
 ```
 
-Open `http://127.0.0.1:738/`. The test administrator is `admin@admin.com` / `minRAG-Test-Admin!`; replace the password and `settings.jwt_secret` before deployment.
+Open `http://127.0.0.1:738/`. The test administrator is `admin@admin.com` / `admin`; replace the password and `settings.jwt_secret` before deployment.
 
 ## Configuration
 

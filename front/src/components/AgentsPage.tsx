@@ -68,7 +68,7 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
       const agent = await api.createAgent({
         name: name.trim(),
         instructions,
-        model_profile_id: modelId === "default" ? "" : modelId,
+        model_id: modelId === "default" ? "" : modelId,
       })
       toast.success("智能体已创建")
       setCreateOpen(false)
@@ -161,7 +161,7 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
               </CardHeader>
               <CardContent className="flex items-center justify-between gap-2">
                 <Badge variant="outline">
-                  {modelNames.get(agent.model_profile_id) ?? "默认模型"}
+                  {modelNames.get(agent.model_id) ?? "默认模型"}
                 </Badge>
                 <Button variant="ghost" size="sm" onClick={() => onOpenAgent(agent)}>
                   进入

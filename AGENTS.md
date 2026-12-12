@@ -96,7 +96,7 @@ database:
 ### 3.2 初始化和更新职责
 
 - `minragdatadir/minrag.sql` 初始化 SQLite，`minragdatadir/minrag.pgsql.sql` 初始化 PostgreSQL。两套 SQL 创建第 4 节的表、约束与索引，插入默认管理员、默认模型和 `settings.id = 'default-setting'`。种子使用 `ON CONFLICT DO NOTHING`，重复执行保留已有配置、模型和管理员密码。
-- 初始管理员为 `users.id = 'admin'`、`admin@admin.com`、`system_role = 'admin'`、`status = 1`，密码 `minRAG-Test-Admin!`。SQL 写入该密码的 Argon2id PHC 哈希，参数为 `m=65536,t=3,p=2`、32 字节结果和随机盐。部署时设置 `users.password_hash` 与 `settings.jwt_secret`。
+- 初始管理员为 `users.id = 'admin'`、`admin@admin.com`、`system_role = 'admin'`、`status = 1`，密码 `admin`。SQL 写入该密码的 Argon2id PHC 哈希，参数为 `m=65536,t=3,p=2`、32 字节结果和随机盐。部署时设置 `users.password_hash` 与 `settings.jwt_secret`。
 - 先执行目标数据库对应的初始化 SQL，再启动 Go 服务。启动时连接数据库、验证所需表和字段，并读取 `settings.id = 'default-setting'`。缺少结构或基础记录时返回初始化错误。
 - 日常部署调整使用 `UPDATE settings … WHERE id = 'default-setting'`。调整模型连接使用 `UPDATE models … WHERE id = 'default-model'`，也可添加其他有独立字符串 ID 的模型预设。避免把实际 provider 密钥写入可提交的初始化脚本。
 
@@ -108,20 +108,19 @@ database:
 | --- | --- | --- | --- |
 | `serverPort` | `server_port` | `:738` | 重启后配置 Hertz 监听地址 |
 | `timeout` | `timeout` | `7200`（秒） | 重启后配置 Codex 回合执行超时，从开始执行计算 |
-| `jwttokenKey` | `jwttoken_key` | `jwttoken` | 存储预留字段，认证使用 `Authorization: Bearer …` |
 | `jwtSecret` | `jwt_secret` | `QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS` | 开发初始化值，至少 32 字节。重启后用于 JWT 签发和校验 |
 | `basePath` | `base_path` | `/` | 重启后配置页面、静态资源和 API 路由前缀 |
-| `proxy` | `proxy` | 空字符串 | 存储预留字段。Vite 开发代理见第 9 节 |
+| `proxy` | `proxy` | 空字符串 | 全局网络请求代理，支持 `http`、`https`、`socks5`；空字符串使用系统环境代理。重启后生效 |
 | `maxRequestBodySize` | `max_request_body_size` | `20971520`（字节） | 重启后配置 Hertz 请求体上限 |
 | App Server 路径 | `codex_executable` | 空字符串 | 重启后生效。Windows 约定位置自动发现见第 6 节 |
 | 独立版 App Server | `codex_standalone` | `true` | 重启后生效。SQLite 用 `1`，PostgreSQL 用 `TRUE` |
 | Office 转换程序 | `markitdown` | 空字符串 | 重启后生效，填命令或可执行文件路径 |
 | App Server 版本 | `app_server_version` | 空字符串 | 记录部署版本 |
 | Codex 数据目录 | `codex_home` | `minragdatadir/codex-app-server/codex-home` | 新回合读取 |
-| 全局默认模型 | `default_model_id` | `default-model` | 新回合读取 |
-| 审批策略 | `approval_policy` | `never` | 基线由后端固定为 `never` |
-| 沙箱策略 | `sandbox_policy` | `read-only` | 默认只读；可设为 `workspace-write` 或 `danger-full-access`，重启后生效。放宽后模型可执行命令或写入文件 |
-| Provider 配置引用 | `provider_config_ref` | 空字符串 | 存储预留字段，运行连接参数来自 `models` |
+| 全局默认模型 | `model_id` | `default-model` | 新回合读取 |
+| 审批策略 | `approval_policy` | `never` | 基线由后端固定为 `never`，不弹审批 |
+| 沙箱策略 | `sandbox_policy` | `danger-full-access` | 默认最宽松；可设为 `read-only` 或 `workspace-write`，重启后生效。放宽后模型可执行命令或写入文件 |
+| 网络访问 | `network_access` | `true` | 重启后配置沙箱网络访问 |
 
 Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管理 JWT 的有效期为 24 小时。
 
@@ -138,7 +137,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `service_tier` | 空字符串 |
 | `status` | `1` |
 
-从 `agents.model_profile_id` 选择 Agent 指定的模型。该值为空时读取 `settings.default_model_id`。一次回合从选中的同一条激活模型记录取得全部连接参数。`base_url` 使用支持 Responses API 的 HTTP(S) 基址，例如以 `/v1` 结尾的地址。校验模型名非空，基址含有效主机，拒绝 URL 中的用户信息、查询参数和片段。配置修改对新执行的回合生效。模型 API Key 通过 App Server 子进程环境变量 `MINRAG_CODEX_API_KEY` 注入，模型列表与报错均隐藏凭据。
+从 `agents.model_id` 选择 Agent 指定的模型。该值为空时读取 `settings.model_id`。一次回合从选中的同一条激活模型记录取得全部连接参数。`base_url` 使用支持 Responses API 的 HTTP(S) 基址，例如以 `/v1` 结尾的地址。校验模型名非空，基址含有效主机，拒绝 URL 中的用户信息、查询参数和片段。配置修改对新执行的回合生效。模型 API Key 通过 App Server 子进程环境变量 `MINRAG_CODEX_API_KEY` 注入，模型列表与报错均隐藏凭据。
 
 ## 4. 数据结构与 zorm 约定
 
@@ -148,12 +147,12 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `api_keys` | `id` 主键，`user_id` 引用用户，`key_hash` 唯一，`name`、`last_used_at`、`expires_at`、`revoked_at`、`created_at` |
 | `models` | 第 3.4 节字段，`id` 主键，`name` 唯一 |
 | `settings` | 字符串主键 `id = 'default-setting'`，第 3.3 节字段，全局单行 |
-| `agents` | `id` 主键，`owner_user_id` 引用用户，`name`、`instructions`、`root_path` 唯一、`model_profile_id`、`status`，另有 `UNIQUE(id, owner_user_id)` |
+| `agents` | `id` 主键，`owner_user_id` 引用用户，`name`、`instructions`、`root_path` 唯一、`model_id`、`status`，另有 `UNIQUE(id, owner_user_id)` |
 | `knowledge_bases` | `id` 主键，`owner_user_id` 引用用户，`name`、唯一 `root_path`、`status`、`type`、`agent_id`、`conversation_id`、`files`，另有 `UNIQUE(id, owner_user_id)` |
 | `agent_knowledge_bases` | `agent_id`、`knowledge_base_id` 组成主键，另有 `owner_user_id`、`created_at`。两组复合外键分别引用 Agent 和知识库的 ID 与所有者 |
 | `conversations` | `id` 主键，`agent_id`、`user_id` 共同引用 Agent 和所有者，另有 `title`、`app_server_thread_id`、`status`、`UNIQUE(id, agent_id)` |
 | `messages` | `id` 主键，`conversation_id` 引用会话，`app_server_item_id`、`role`、`content`、`created_at` |
-| `agent_runs` | `id` 主键，`agent_id` 引用 Agent，另有 `conversation_id`、`api_request_id`、`app_server_thread_id`、`app_server_turn_id`、`model_profile_id`、`status`、`created_at`、`started_at`、`finished_at`、`error_summary` |
+| `agent_runs` | `id` 主键，`agent_id` 引用 Agent，另有 `conversation_id`、`api_request_id`、`app_server_thread_id`、`app_server_turn_id`、`model_id`、`status`、`created_at`、`started_at`、`finished_at`、`error_summary` |
 
 - 所有列为 `NOT NULL`。全部单列主键及复合主键列使用字符串类型。全局设置的固定主键值为 `'default-setting'`。可选字符串和可空业务引用采用空字符串默认值，非空业务引用在服务层验证。业务资源 `status` 约束为 `0/1`，分别表示禁用或活跃。Agent、知识库归档更新为 `0`。任务记录 `1` 表示待执行或执行中，`0` 表示已结束，具体状态由运行数据区分。
 - 知识库类型 `shared` 的两个关联字段均为空，`agent` 仅填写 `agent_id`，`conversation` 同时填写两个关联字段。`files` 默认是空 JSON 数组，用 SQLite TEXT 或 PostgreSQL JSONB，验证根节点为数组。Go 文件集合实现 `driver.Valuer` 和 `sql.Scanner`。
@@ -181,7 +180,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | --- | --- |
 | `POST /auth/login` 与 `GET /auth/me` | 登录提交 `{email,password}`，返回 `{token,expires_at}`。当前用户返回 `{id,email,system_role}` |
 | `GET /models` | 返回激活的模型预设。展示字段为 `id`、`name`、`model`（映射 `model_name`）、`reasoning_effort`、`service_tier`、`status` |
-| `GET /agents`、`POST /agents`、`PATCH /agents/{id}`、`DELETE /agents/{id}` | 列表、创建、修改、归档。输入 `name`、`instructions`、`model_profile_id`。默认模型由空引用表示 |
+| `GET /agents`、`POST /agents`、`PATCH /agents/{id}`、`DELETE /agents/{id}` | 列表、创建、修改、归档。输入 `name`、`instructions`、`model_id`。默认模型由空引用表示 |
 | `GET /knowledge-bases`、`POST /knowledge-bases`、`PATCH /knowledge-bases/{id}`、`DELETE /knowledge-bases/{id}` | 列表、创建、改名、归档。创建输入含 `name`、`type` 及适用的 `agent_id`、`conversation_id`，默认 `shared` |
 | `GET /knowledge-bases/{id}/files` 与 `POST /knowledge-bases/{id}/files` | 文件元数据列表。上传使用 `multipart/form-data` 的 `file` 字段 |
 | `GET /knowledge-bases/{id}/files/{file}` 与 `DELETE /knowledge-bases/{id}/files/{file}` | 按文件 ID 下载原件或删除 |
@@ -206,10 +205,10 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 ### 6.1 启动和协议
 
 1. Windows 默认安装位置是 `minragdatadir/codex-app-server/codex-app-server-x86_64-pc-windows-msvc.exe`。当 `settings.codex_executable` 为空时自动发现该独立二进制。显式路径优先。独立版直接启动，CLI 模式通过 `codex app-server` 启动，由 `codex_standalone` 决定。
-2. 每个回合启动一个使用 stdio 的 App Server 子进程，`cwd` 为当前 Agent 的绝对路径，`CODEX_HOME` 为部署级绝对路径。把 `models` 的基址、模型名和可选 API Key 传给子进程，provider 使用 `wire_api = "responses"`。子进程结束后回收管道和进程。
+2. 每个回合启动一个使用 stdio 的 App Server 子进程，`cwd` 为当前 Agent 的绝对路径，`CODEX_HOME` 为部署级绝对路径。把 `models` 的基址、模型名和可选 API Key 传给子进程，provider 使用 `wire_api = "responses"`。`settings.proxy` 非空时为子进程注入 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`，并保留本机 `NO_PROXY` 以便访问回环兼容代理。子进程结束后回收管道和进程。
 3. 按行读取 JSON-RPC。连接先发送 `initialize` 请求，再发送 `initialized` 通知。用请求 ID 匹配响应，按 thread/turn ID 消费通知，正确处理 `turn/start` 响应到达前的回合通知。
 4. 第一次对话调用 `thread/start`，续聊调用 `thread/resume`。持久会话的 thread ID 源自当前用户、Agent、会话对应的数据库记录。创建和恢复都传入经校验的 `cwd`、Agent 指令、模型、审批与沙箱参数。核对 App Server 返回的 thread ID 和实际工作目录。
-5. `turn/start` 显式传入 thread ID、cwd、文本、`approvalPolicy: "never"` 和来自 `settings.sandbox_policy` 的 `sandboxPolicy`（默认 `{type: "readOnly", networkAccess: false}`，可配置为 `workspaceWrite` 或 `dangerFullAccess`）。可选推理强度传作 `effort`，可选服务档位传给 thread。审批始终固定为 `never`；默认沙箱禁用 shell、补丁、Web 搜索、插件和 MCP，放宽沙箱后模型可执行命令或写入文件，仅限受控部署。拒绝客户端传入执行目录或权限参数。
+5. `turn/start` 显式传入 thread ID、cwd、文本、`approvalPolicy: "never"` 和来自 `settings.sandbox_policy`、`settings.network_access` 的 `sandboxPolicy`（默认 `{type: "dangerFullAccess", networkAccess: true}`，可配置为 `readOnly` 或 `workspaceWrite`）。可选推理强度传作 `effort`，可选服务档位传给 thread。审批始终固定为 `never`；默认沙箱最宽松且允许网络访问，模型可执行命令或写入文件，仅限受控部署。拒绝客户端传入执行目录或权限参数。
 6. 处理 `item/agentMessage/delta`、`item/reasoning/summaryTextDelta`、`item/started`/`item/completed` 中的 reasoning 与工具项、`turn/completed`。持续向客户端投递文本与推理增量及工具步骤，完成后保存最终文本、item ID、thread ID 和 turn ID。未完成、空回复、超时或进程异常转换为任务错误。回复大小上限 2 MiB。诊断信息提供请求阶段及错误码，API 只返回可公开的信息。 [Codex App Server 协议指南](https://learn.chatgpt.com/docs/app-server)
 
 自定义模型在 App Server 配置中使用 provider ID `minrag`。基线传入下列配置，`BASE_URL` 和 `MODEL_NAME` 必须按 TOML 字符串转义。仅在模型配置了 API Key 时添加 `model_providers.minrag.env_key = "MINRAG_CODEX_API_KEY"`，实际值经环境变量传入。Go 使用独立参数和 `exec.CommandContext` 启动子进程。

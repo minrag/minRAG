@@ -89,7 +89,7 @@ func newRunTask(agent Agent, conversation Conversation, userId string, content s
 		AgentId:           agent.Id,
 		ConversationId:    conversation.Id,
 		AppServerThreadId: conversation.AppServerThreadId,
-		ModelProfileId:    agent.ModelProfileId,
+		ModelId:           agent.ModelId,
 		Status:            1,
 		CreatedAt:         nowDBTime(),
 	}
@@ -435,7 +435,7 @@ func saveRunSuccess(task *runTask, model Model, result codexTurnResult) error {
 			}
 		}
 		finder := zorm.NewUpdateFinder(tableAgentRunsName).Append(
-			"status=0, app_server_thread_id=?, app_server_turn_id=?, model_profile_id=?, finished_at=?, error_summary=? WHERE id=?",
+			"status=0, app_server_thread_id=?, app_server_turn_id=?, model_id=?, finished_at=?, error_summary=? WHERE id=?",
 			result.ThreadID, result.TurnID, model.Id, string(nowDBTime()), "", task.run.Id)
 		if _, err := execUpdate(ctx, finder); err != nil {
 			return nil, err

@@ -35,7 +35,7 @@ npm --prefix front run build
 go run .
 ```
 
-访问 `http://127.0.0.1:738/`。测试管理员为 `admin@admin.com` / `minRAG-Test-Admin!`，正式部署前请修改密码与 `settings.jwt_secret`。
+访问 `http://127.0.0.1:738/`。测试管理员为 `admin@admin.com` / `admin`，正式部署前请修改密码与 `settings.jwt_secret`。
 
 ## 配置
 

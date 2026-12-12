@@ -19,7 +19,7 @@ try {
 
 const BASE_URL = process.env.MINRAG_BASE_URL ?? "http://127.0.0.1:738"
 const EMAIL = process.env.MINRAG_TEST_EMAIL ?? "admin@admin.com"
-const PASSWORD = process.env.MINRAG_TEST_PASSWORD ?? "minRAG-Test-Admin!"
+const PASSWORD = process.env.MINRAG_TEST_PASSWORD ?? "admin"
 const WINDOWS_EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
 const BROWSER_PATH =
   process.env.MINRAG_BROWSER_PATH ?? (existsSync(WINDOWS_EDGE) ? WINDOWS_EDGE : "")
@@ -67,7 +67,7 @@ async function createTestAgent(token) {
     {
       name: `UI 验证 ${Date.now()}`,
       instructions: "When asked to list numbers, write each number on its own line.",
-      model_profile_id: "",
+      model_id: "",
     },
     token,
   )

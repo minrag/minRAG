@@ -21,6 +21,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -41,6 +43,9 @@ var codexHomePath string
 
 // markitdownPath Office 转换程序
 var markitdownPath string
+
+// configuredProxyURL 全局网络代理, nil 表示使用系统环境代理
+var configuredProxyURL *url.URL
 
 // initRuntimeSettings 加载并校验全局设置
 func initRuntimeSettings(ctx context.Context) error {
@@ -63,6 +68,12 @@ func initRuntimeSettings(ctx context.Context) error {
 	if sandboxPolicy != "read-only" {
 		FuncLogError(ctx, fmt.Errorf("settings.sandbox_policy=%s 已放宽, 模型可以执行命令或写入文件", sandboxPolicy))
 	}
+
+	proxyURL, err := parseProxyURL(settings.Proxy)
+	if err != nil {
+		return err
+	}
+	configuredProxyURL = proxyURL
 
 	if len(settings.JwtSecret) < 32 {
 		return errors.New("settings.jwt_secret 长度必须不小于 32 字节")
@@ -143,6 +154,99 @@ func normalizeSandboxPolicy(value string) (string, error) {
 	}
 }
 
+// parseProxyURL 解析全局网络代理设置
+func parseProxyURL(value string) (*url.URL, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	if !strings.Contains(value, "://") {
+		value = "http://" + value
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" {
+		return nil, errors.New("settings.proxy 格式无效")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https", "socks5":
+	default:
+		return nil, errors.New("settings.proxy 仅支持 http、https、socks5")
+	}
+	return parsed, nil
+}
+
+// proxyForRequest 返回请求应使用的代理, 本机地址不走代理
+func proxyForRequest(req *http.Request) (*url.URL, error) {
+	if req == nil || req.URL == nil {
+		return nil, nil
+	}
+	if isLoopbackHost(req.URL.Hostname()) {
+		return nil, nil
+	}
+	if configuredProxyURL != nil {
+		return configuredProxyURL, nil
+	}
+	return http.ProxyFromEnvironment(req)
+}
+
+// isLoopbackHost 判断是否为本机地址
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+// proxyEnvironment 返回注入子进程的代理环境变量
+func proxyEnvironment() []string {
+	if configuredProxyURL == nil {
+		return nil
+	}
+	proxy := configuredProxyURL.String()
+	noProxy := strings.TrimSpace(os.Getenv("NO_PROXY"))
+	if noProxy == "" {
+		noProxy = strings.TrimSpace(os.Getenv("no_proxy"))
+	}
+	entries := []string{"127.0.0.1", "localhost", "::1"}
+	if noProxy != "" {
+		entries = append(entries, noProxy)
+	}
+	joined := strings.Join(entries, ",")
+	return []string{
+		"HTTP_PROXY=" + proxy,
+		"HTTPS_PROXY=" + proxy,
+		"ALL_PROXY=" + proxy,
+		"http_proxy=" + proxy,
+		"https_proxy=" + proxy,
+		"all_proxy=" + proxy,
+		"NO_PROXY=" + joined,
+		"no_proxy=" + joined,
+	}
+}
+
+// appendProxyEnvironment 替换环境中的代理变量后追加全局代理配置
+func appendProxyEnvironment(env []string) []string {
+	if configuredProxyURL == nil {
+		return env
+	}
+	filtered := make([]string, 0, len(env)+8)
+	for _, item := range env {
+		key := item
+		if index := strings.IndexByte(item, '='); index >= 0 {
+			key = item[:index]
+		}
+		switch strings.ToUpper(key) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	return append(filtered, proxyEnvironment()...)
+}
+
 // normalizeBasePath 规范化基础路径
 func normalizeBasePath(basePath string) string {
 	basePath = strings.TrimSpace(basePath)
@@ -166,12 +270,12 @@ func runTimeout() time.Duration {
 
 // findRuntimeModel 解析 Agent 使用模型: Agent 指定优先,否则使用全局默认模型
 func findRuntimeModel(ctx context.Context, agent Agent) (Model, error) {
-	modelId := agent.ModelProfileId
+	modelId := agent.ModelId
 	if modelId == "" {
-		modelId = settings.DefaultModelId
+		modelId = settings.ModelId
 	}
 	if modelId == "" {
-		return Model{}, errors.New("未配置模型,请设置 settings.default_model_id")
+		return Model{}, errors.New("未配置模型,请设置 settings.model_id")
 	}
 	model, err := findModelById(ctx, modelId)
 	if err != nil {

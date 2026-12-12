@@ -176,11 +176,11 @@ func funcListAgents(ctx context.Context, c *app.RequestContext) {
 // agentResponse Agent 对外结构
 func agentResponse(agent Agent) map[string]interface{} {
 	return map[string]interface{}{
-		"id":               agent.Id,
-		"name":             agent.Name,
-		"instructions":     agent.Instructions,
-		"model_profile_id": agent.ModelProfileId,
-		"status":           agent.Status,
+		"id":           agent.Id,
+		"name":         agent.Name,
+		"instructions": agent.Instructions,
+		"model_id":     agent.ModelId,
+		"status":       agent.Status,
 	}
 }
 
@@ -188,9 +188,9 @@ func agentResponse(agent Agent) map[string]interface{} {
 func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
 	userId := currentUserId(c)
 	var body struct {
-		Name           string `json:"name"`
-		Instructions   string `json:"instructions"`
-		ModelProfileID string `json:"model_profile_id"`
+		Name         string `json:"name"`
+		Instructions string `json:"instructions"`
+		ModelID      string `json:"model_id"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		retError(c, http.StatusBadRequest, "invalid request body")
@@ -201,8 +201,8 @@ func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
 		retError(c, http.StatusBadRequest, "name cannot be empty")
 		return
 	}
-	if body.ModelProfileID != "" {
-		model, err := findModelById(ctx, body.ModelProfileID)
+	if body.ModelID != "" {
+		model, err := findModelById(ctx, body.ModelID)
 		if err != nil || model.Status != 1 {
 			retError(c, http.StatusBadRequest, "model profile is not available")
 			return
@@ -215,13 +215,13 @@ func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	agent := Agent{
-		Id:             agentId,
-		OwnerUserId:    userId,
-		Name:           name,
-		Instructions:   body.Instructions,
-		RootPath:       agentRootRelativePath(agentId),
-		ModelProfileId: body.ModelProfileID,
-		Status:         1,
+		Id:           agentId,
+		OwnerUserId:  userId,
+		Name:         name,
+		Instructions: body.Instructions,
+		RootPath:     agentRootRelativePath(agentId),
+		ModelId:      body.ModelID,
+		Status:       1,
 	}
 	if _, err := execInsert(ctx, &agent); err != nil {
 		removeAgentDirectory(agentId)
@@ -241,9 +241,9 @@ func funcUpdateAgent(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	var body struct {
-		Name           *string `json:"name"`
-		Instructions   *string `json:"instructions"`
-		ModelProfileID *string `json:"model_profile_id"`
+		Name         *string `json:"name"`
+		Instructions *string `json:"instructions"`
+		ModelID      *string `json:"model_id"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		retError(c, http.StatusBadRequest, "invalid request body")
@@ -264,16 +264,16 @@ func funcUpdateAgent(ctx context.Context, c *app.RequestContext) {
 		clauses = append(clauses, "instructions=?")
 		args = append(args, *body.Instructions)
 	}
-	if body.ModelProfileID != nil {
-		if *body.ModelProfileID != "" {
-			model, err := findModelById(ctx, *body.ModelProfileID)
+	if body.ModelID != nil {
+		if *body.ModelID != "" {
+			model, err := findModelById(ctx, *body.ModelID)
 			if err != nil || model.Status != 1 {
 				retError(c, http.StatusBadRequest, "model profile is not available")
 				return
 			}
 		}
-		clauses = append(clauses, "model_profile_id=?")
-		args = append(args, *body.ModelProfileID)
+		clauses = append(clauses, "model_id=?")
+		args = append(args, *body.ModelID)
 	}
 	if len(clauses) == 0 {
 		retNoContent(c)

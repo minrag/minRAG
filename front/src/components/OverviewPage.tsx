@@ -128,7 +128,7 @@ export function OverviewPage({
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-sm font-medium">{agent.name}</span>
                     <Badge variant="outline">
-                      {modelNames.get(agent.model_profile_id) ?? "默认模型"}
+                      {modelNames.get(agent.model_id) ?? "默认模型"}
                     </Badge>
                   </div>
                   <p className="line-clamp-2 text-xs text-muted-foreground">
