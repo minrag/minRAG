@@ -298,6 +298,7 @@ export function KnowledgeBasesPage() {
 
       {filesTarget ? (
         <FilesDialog
+          key={filesTarget.id}
           kb={filesTarget}
           open={filesTarget !== null}
           onOpenChange={(open) => !open && setFilesTarget(null)}
@@ -317,11 +318,10 @@ function FilesDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const [files, setFiles] = useState<KnowledgeFileMeta[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
 
   const refresh = useCallback(async () => {
-    setLoading(true)
     try {
       const list = await api.knowledgeFiles(kb.id)
       setFiles(list)
@@ -333,8 +333,22 @@ function FilesDialog({
   }, [kb.id])
 
   useEffect(() => {
-    if (open) void refresh()
-  }, [open, refresh])
+    let cancelled = false
+    api
+      .knowledgeFiles(kb.id)
+      .then((list) => {
+        if (!cancelled) setFiles(list)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) toast.error(error instanceof Error ? error.message : "加载文件失败")
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [kb.id])
 
   async function upload(file: File) {
     setUploading(true)

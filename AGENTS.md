@@ -9,18 +9,18 @@
 - Agent 是用户拥有的独立项目。每个 Agent 有自己的名称、指令、工作目录、模型引用、知识库关联、会话与运行队列。用户可以创建多个 Agent。
 - Go、Hertz 和 zorm 提供认证、权限校验、持久化、知识库和 Codex 协议适配。默认使用 SQLite，兼容 PostgreSQL。同一数据库由一个 minRAG 服务实例处理任务。
 - 智能体推理和会话执行由 **Codex App Server** 承担。浏览器连接 Hertz，Hertz 通过标准输入输出调用 App Server。对外提供 OpenAI 兼容的文本聊天和模型列表。
-- Web 源码放在 `front`，使用 React、TypeScript、Tailwind CSS 4、Vite 和 shadcn/ui。shadcn 生成版本为 **`shadcn@4.24.1`**。所有通用页面组件统一使用 shadcn/ui，界面全局使用淡白色浅色主题。
+- Web 源码放在 `front`，使用 React、TypeScript、Tailwind CSS、Vite 和 shadcn/ui。前端依赖与 shadcn CLI 不写死版本，均以安装时的最新稳定版为起点。所有通用页面组件统一使用 shadcn/ui，界面全局使用淡白色浅色主题。
 - 知识库统一管理文件。MarkItDown 用于 Office 转 Markdown。Agent 使用固定的应用业务接口，不包含可编程组件图、通用流水线调度器、组件注册表或反射式实例化。检索采用有大小上限的授权文档上下文，建表无需 FTS、向量列、Embedding、Reranker 或数据库扩展。
 
 | 依赖 | 项目版本 |
 | --- | --- |
 | Go | `go.mod` 使用 `go 1.27`，构建基线 `1.27.4`。SQLite 构建启用 CGO 并安装 C 编译器 |
 | Go 直接依赖 | `gitee.com/chunanyong/zorm v1.8.7`、`github.com/cloudwego/hertz v0.10.6`、`github.com/mattn/go-sqlite3 v1.14.53`、`github.com/lib/pq v1.12.3`、`github.com/golang-jwt/jwt/v5 v5.3.0`、`golang.org/x/crypto v0.60.0`、`gopkg.in/yaml.v3 v3.0.1` |
-| 前端工具链 | Node.js `22.22.0`、npm `10.9.4`。锁文件版本为 React 与 React DOM `19.3.1`、TypeScript `6.0.3`、Vite `8.4.2`、React Vite 插件 `6.3.1`、Tailwind CSS 与其 Vite 插件 `4.3.5`、shadcn `4.24.1`、AI Elements 运行时 `@shadcn/react` `0.3.1` 与 `cn` `0.5.2`、Markdown 渲染 `streamdown` `2.8.2` |
+| 前端工具链 | Node.js `22.22.0`、npm `10.9.4`。前端依赖在 `front/package.json` 中使用 `^` 范围声明，最低版本取安装时的最新稳定版，实际安装版本以 `front/package-lock.json` 为准。TypeScript 使用当前 ESLint TypeScript 插件支持的最新版本。包括 React、TypeScript、Vite、React Vite 插件、Tailwind CSS 及其 Vite 插件、shadcn、AI Elements 运行时 `@shadcn/react` 与 `cn`、Markdown 渲染 `streamdown` |
 | Codex App Server | Windows x86_64 独立版 。其他环境使用对应平台的构建 |
 | MarkItDown | Office 转换可选依赖。Docker 使用 Python 3.12 和 minRAG MarkItDown 仓库提交 `c57a934fb7cd9852afa04cadd9d4180f68738756` |
 
-版本以本表、`go.sum` 和 `front/package-lock.json` 为准。固定 shadcn CLI 版本生成组件源码，生成后与锁文件一起保存。 [shadcn 的 Vite 安装指南](https://ui.shadcn.com/docs/installation/vite) [Codex App Server 协议指南](https://learn.chatgpt.com/docs/app-server)
+Go 版本以本表与 `go.sum` 为准，前端依赖以 `front/package.json` 的 `^` 范围和 `front/package-lock.json` 锁定的实际版本为准。使用最新稳定版 shadcn CLI 生成组件源码，生成后与锁文件一起保存。 [shadcn 的 Vite 安装指南](https://ui.shadcn.com/docs/installation/vite) [Codex App Server 协议指南](https://learn.chatgpt.com/docs/app-server)
 
 ## 2. 目录和模块
 
@@ -265,20 +265,20 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 
 ### 9.1 工程与构建
 
-- 从空目录开始时，在项目根目录运行 `npm create vite@8.3.0 --yes -- front --template react-ts --no-interactive` 生成 React + TypeScript 骨架。`8.3.0` 是模板生成器 `create-vite` 的版本，应用使用第 1 节的 Vite 版本。也可通过 `npx shadcn@4.24.1 init --template vite --base radix --preset nova --name front --no-monorepo` 生成骨架，该命令会从 GitHub 获取模板。`nova` 是 CLI 的预设名，组件样式名为 `radix-nova`。
+- 从空目录开始时，在项目根目录运行 `npm create vite@latest --yes -- front --template react-ts --no-interactive` 生成 React + TypeScript 骨架。模板生成器与依赖均使用执行命令时的最新稳定版。也可通过 `npx shadcn@latest init --template vite --base radix --preset nova --name front --no-monorepo` 生成骨架，该命令会从 GitHub 获取模板。`nova` 是 CLI 的预设名，组件样式名为 `radix-nova`。
 - 在 `front` 建立 React + TypeScript Vite 项目，前端入口为 `index.html` 和 `src/main.tsx`。配置 TypeScript 和 Vite 的 `@/* → src/*` 别名。保存 `package.json`、`package-lock.json`、`components.json`、Vite 和 TypeScript 配置。`build` 命令为 `tsc -b && vite build`，`lint` 命令为 `eslint .`。
 - `components.json` 使用 `style: "radix-nova"`、`rsc: false`、`tsx: true`、`iconLibrary: "lucide"`，Tailwind 入口 `src/index.css`、`baseColor: "neutral"`、`cssVariables: true`。别名 `ui`、`components`、`utils`、`lib`、`hooks` 分别指向 `@/components/ui`、`@/components`、`@/lib/utils`、`@/lib`、`@/hooks`。Vite 载入 React 插件与 `@tailwindcss/vite`，CSS 引入 Tailwind、`shadcn/tailwind.css`、`tw-animate-css` 与 Geist。
-- 在 `front` 配好上述项目后，用如下固定版本命令生成组件。组件文件放在 `src/components/ui`。第一次生成时使用 `npm install` 产出锁文件，检查实际锁定版本并提交锁文件。后续构建使用 `npm ci`。
+- 在 `front` 配好上述项目后，用如下命令生成组件，CLI 使用执行时的最新稳定版。组件文件放在 `src/components/ui`。第一次安装使用 `npm install` 产出锁文件，提交锁文件。后续构建使用 `npm ci`。
 
 ```powershell
-npx shadcn@4.24.1 add alert avatar badge button card dialog dropdown-menu empty field input input-group item label scroll-area select separator sheet sonner tabs textarea tooltip
-npx shadcn@4.24.1 add message bubble message-scroller attachment checkbox trace collapsible
+npx shadcn@latest add alert avatar badge button card dialog dropdown-menu empty field input input-group item label scroll-area select separator sheet sonner tabs textarea tooltip
+npx shadcn@latest add message bubble message-scroller attachment checkbox trace collapsible
 ```
 
 - `vite.config.ts` 使用 `base: "./"`，`build.outDir` 指向 `../minragdatadir/front`，`emptyOutDir: true` 替换构建产物。开发服务器将 `/api` 和 `/v1` 代理到 `http://127.0.0.1:738`。部署时浏览器按当前页面路径解析 `api/v1/` 并使用同源请求，支持 `base_path`。
 - 页面地址使用同源路径：`/`、`/agents`、`/agents/<agentID>`、`/knowledge`、`/api-keys` 与 `/login`，支持直接访问和刷新。服务端按 `base_path` 注入 `<base href>`，浏览器据此解析 `api/v1/` 和 `assets/` 相对地址；前端路由拦截站内导航并使用 History API 更新地址。登录后按 `minrag-token` 保存浏览器会话，启动时调用 `/auth/me` 恢复当前用户，退出时清除会话。常规 API 统一处理 JSON 响应与空体 `204`。文件上传使用 `FormData`，下载携带认证头。
 - 使用 `fetch` 发带 Authorization 的 POST SSE。解析跨数据块的事件，按任务 ID 合并流式草稿，完成后以持久消息为准。错误先显示后端 `message`，后端缺少说明时补 HTTP 状态。请求失败时保留输入并允许重试。
-- 浏览器 UI 验证脚本位于 `front/tests/chat-ui.mjs`，覆盖回复逐步增长、连续发送后输入区可见和页面运行错误。运行前先启动服务，并临时安装 `playwright-core`：`npm --prefix front install --no-save playwright-core@1.66.0`，然后执行 `npm --prefix front run test:ui`。
+- 浏览器 UI 验证脚本位于 `front/tests/chat-ui.mjs`，覆盖回复逐步增长、连续发送后输入区可见和页面运行错误。运行前先启动服务，并临时安装最新稳定版 `playwright-core`：`npm --prefix front install --no-save playwright-core@latest`，然后执行 `npm --prefix front run test:ui`。
 
 ### 9.2 界面与交互
 
