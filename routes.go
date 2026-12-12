@@ -337,6 +337,11 @@ func funcArchiveAgent(ctx context.Context, c *app.RequestContext) {
 		retError(c, http.StatusInternalServerError, "archive agent failed")
 		return
 	}
+	if agent, err := findAgentForUser(ctx, c.Param("id"), currentUserId(c)); err == nil {
+		if agentDir, dirErr := agentAbsoluteDir(agent); dirErr == nil {
+			_ = clearAgentKnowledgeLinks(agentDir)
+		}
+	}
 	retNoContent(c)
 }
 
@@ -424,6 +429,7 @@ func funcUpdateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 		retError(c, http.StatusInternalServerError, "update knowledge base failed")
 		return
 	}
+	syncAgentsBoundToKnowledgeBase(ctx, c.Param("id"), currentUserId(c))
 	retNoContent(c)
 }
 
@@ -435,6 +441,7 @@ func funcArchiveKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 		retError(c, http.StatusInternalServerError, "archive knowledge base failed")
 		return
 	}
+	syncAgentsBoundToKnowledgeBase(ctx, c.Param("id"), currentUserId(c))
 	retNoContent(c)
 }
 
@@ -572,6 +579,9 @@ func funcBindKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if agentKnowledgeBaseExists(ctx, agent.Id, kb.Id, userId) {
+		if _, _, err := syncAgentKnowledgeLinks(ctx, agent, userId); err != nil {
+			FuncLogError(ctx, err)
+		}
 		retNoContent(c)
 		return
 	}
@@ -584,12 +594,18 @@ func funcBindKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 	if _, err := execInsert(ctx, &link); err != nil {
 		// 并发重复绑定由唯一约束保证,重复时同样返回 204
 		if agentKnowledgeBaseExists(ctx, agent.Id, kb.Id, userId) {
+			if _, _, syncErr := syncAgentKnowledgeLinks(ctx, agent, userId); syncErr != nil {
+				FuncLogError(ctx, syncErr)
+			}
 			retNoContent(c)
 			return
 		}
 		FuncLogError(ctx, err)
 		retError(c, http.StatusInternalServerError, "bind knowledge base failed")
 		return
+	}
+	if _, _, err := syncAgentKnowledgeLinks(ctx, agent, userId); err != nil {
+		FuncLogError(ctx, err)
 	}
 	retNoContent(c)
 }
@@ -607,6 +623,9 @@ func funcUnbindKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 	if _, err := execUpdate(ctx, finder); err != nil {
 		retError(c, http.StatusInternalServerError, "unbind knowledge base failed")
 		return
+	}
+	if _, _, err := syncAgentKnowledgeLinks(ctx, agent, userId); err != nil {
+		FuncLogError(ctx, err)
 	}
 	retNoContent(c)
 }

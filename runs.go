@@ -634,8 +634,14 @@ func executeRun(task *runTask) {
 		}
 	}
 
-	// 知识库参考资料
-	knowledgeContext := buildKnowledgeContext(dbCtx, agent, task.userId)
+	// 知识库优先以项目目录链接提供给 Codex 按需读取,链接不可用时回退到文本注入
+	knowledgeContext, knowledgeLinked, knowledgeLinkErr := syncAgentKnowledgeLinks(dbCtx, agent, task.userId)
+	if knowledgeLinkErr != nil {
+		FuncLogError(dbCtx, knowledgeLinkErr)
+	}
+	if !knowledgeLinked {
+		knowledgeContext = buildKnowledgeContext(dbCtx, agent, task.userId)
+	}
 
 	input := task.content
 	if task.inputContent != "" {

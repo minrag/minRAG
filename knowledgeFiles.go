@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -320,28 +321,45 @@ func truncateUTF8(data []byte, limit int) []byte {
 	return data
 }
 
-// buildKnowledgeContext 组装回合授权参考资料
-func buildKnowledgeContext(ctx context.Context, agent Agent, userId string) string {
-	knowledgeBases := make(map[string]KnowledgeBase)
-
-	// 绑定到 Agent 的知识库
+// boundKnowledgeBases 查询 Agent 已绑定且启用的知识库,按名称和 ID 稳定排序
+func boundKnowledgeBases(ctx context.Context, agent Agent, userId string) ([]KnowledgeBase, error) {
 	boundIds := make([]string, 0)
 	finder := zorm.NewSelectFinder(tableAgentKnowledgeBasesName, "knowledge_base_id").Append(
-		"WHERE agent_id=? AND owner_user_id=?", agent.Id, userId)
-	if err := zorm.Query(ctx, finder, &boundIds, nil); err == nil {
-		for _, knowledgeBaseId := range boundIds {
-			kb, err := findKnowledgeBaseForUser(ctx, knowledgeBaseId, userId)
-			if err != nil || kb.Status != 1 {
-				continue
-			}
-			knowledgeBases[kb.Id] = kb
-		}
+		"WHERE agent_id=? AND owner_user_id=? ORDER BY created_at, knowledge_base_id", agent.Id, userId)
+	if err := zorm.Query(ctx, finder, &boundIds, nil); err != nil {
+		return nil, err
 	}
+	knowledgeBases := make([]KnowledgeBase, 0, len(boundIds))
+	for _, knowledgeBaseId := range boundIds {
+		kb, err := findKnowledgeBaseForUser(ctx, knowledgeBaseId, userId)
+		if err != nil || kb.Status != 1 {
+			continue
+		}
+		knowledgeBases = append(knowledgeBases, kb)
+	}
+	sort.SliceStable(knowledgeBases, func(i, j int) bool {
+		if knowledgeBases[i].Name != knowledgeBases[j].Name {
+			return knowledgeBases[i].Name < knowledgeBases[j].Name
+		}
+		return knowledgeBases[i].Id < knowledgeBases[j].Id
+	})
+	return knowledgeBases, nil
+}
 
+// buildKnowledgeContext 组装回合授权参考资料,作为目录链接不可用时的兜底
+func buildKnowledgeContext(ctx context.Context, agent Agent, userId string) string {
+	knowledgeBases, err := boundKnowledgeBases(ctx, agent, userId)
+	if err != nil {
+		return ""
+	}
+	return buildKnowledgeContextFrom(knowledgeBases)
+}
+
+// buildKnowledgeContextFrom 将知识库文本拼接到回合输入
+func buildKnowledgeContextFrom(knowledgeBases []KnowledgeBase) string {
 	if len(knowledgeBases) == 0 {
 		return ""
 	}
-
 	var builder strings.Builder
 	total := 0
 	for _, kb := range knowledgeBases {

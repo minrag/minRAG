@@ -103,6 +103,9 @@ func agentAbsoluteDir(agent Agent) (string, error) {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return "", errors.New("Agent 工作目录不能是符号链接")
 	}
+	if _, err := os.Readlink(abs); err == nil {
+		return "", errors.New("Agent 工作目录不能是目录链接")
+	}
 	if !info.IsDir() {
 		return "", errors.New("Agent 工作目录不是目录")
 	}

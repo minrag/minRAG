@@ -10,12 +10,12 @@
 - Go、Hertz 和 zorm 提供认证、权限校验、持久化、知识库和 Codex 协议适配。默认使用 SQLite，兼容 PostgreSQL。同一数据库由一个 minRAG 服务实例处理任务。
 - 智能体推理和会话执行由 **Codex App Server** 承担。浏览器连接 Hertz，Hertz 通过标准输入输出调用 App Server。对外提供 OpenAI 兼容的文本聊天和模型列表。
 - Web 源码放在 `front`，使用 React、TypeScript、Tailwind CSS、Vite 和 shadcn/ui。前端依赖与 shadcn CLI 不写死版本，均以安装时的最新稳定版为起点。所有通用页面组件统一使用 shadcn/ui，界面全局使用淡白色浅色主题。
-- 知识库统一管理文件。MarkItDown 用于 Office 转 Markdown。Agent 使用固定的应用业务接口，不包含可编程组件图、通用流水线调度器、组件注册表或反射式实例化。检索采用有大小上限的授权文档上下文，建表无需 FTS、向量列、Embedding、Reranker 或数据库扩展。
+- 知识库统一管理文件。MarkItDown 用于 Office 转 Markdown。Agent 使用固定的应用业务接口，不包含可编程组件图、通用流水线调度器、组件注册表或反射式实例化。Agent 通过项目内目录链接按需读取授权知识库，链接不可用时回退为有大小上限的文档上下文，建表无需 FTS、向量列、Embedding、Reranker 或数据库扩展。
 
 | 依赖 | 项目版本 |
 | --- | --- |
 | Go | `go.mod` 使用 `go 1.27`，构建基线 `1.27.4`。SQLite 构建启用 CGO 并安装 C 编译器 |
-| Go 直接依赖 | `gitee.com/chunanyong/zorm v1.8.7`、`github.com/cloudwego/hertz v0.10.6`、`github.com/mattn/go-sqlite3 v1.14.53`、`github.com/lib/pq v1.12.3`、`github.com/golang-jwt/jwt/v5 v5.3.0`、`golang.org/x/crypto v0.60.0`、`gopkg.in/yaml.v3 v3.0.1` |
+| Go 直接依赖 | `gitee.com/chunanyong/zorm v1.8.7`、`github.com/cloudwego/hertz v0.10.6`、`github.com/mattn/go-sqlite3 v1.14.53`、`github.com/lib/pq v1.12.3`、`github.com/golang-jwt/jwt/v5 v5.3.0`、`golang.org/x/crypto v0.60.0`、`golang.org/x/sys v0.51.0`、`gopkg.in/yaml.v3 v3.0.1` |
 | 前端工具链 | Node.js `22.22.0`、npm `10.9.4`。前端依赖在 `front/package.json` 中使用 `^` 范围声明，最低版本取安装时的最新稳定版，实际安装版本以 `front/package-lock.json` 为准。TypeScript 使用当前 ESLint TypeScript 插件支持的最新版本。包括 React、TypeScript、Vite、React Vite 插件、Tailwind CSS 及其 Vite 插件、shadcn、AI Elements 运行时 `@shadcn/react` 与 `cn`、Markdown 渲染 `streamdown` |
 | Codex App Server | Windows x86_64 独立版 。其他环境使用对应平台的构建 |
 | MarkItDown | Office 转换可选依赖。Docker 使用 Python 3.12 和 minRAG MarkItDown 仓库提交 `c57a934fb7cd9852afa04cadd9d4180f68738756` |
@@ -237,6 +237,8 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 
 对话附件保存在 Agent 工作目录的 `.minrag/uploads/`，每个附件使用随机 ID 保存原件和同名 `.json` 元数据。图片按 `localImage` 输入项交给 App Server，其他文件在回合文本中附带相对路径，由 Agent 按需读取。单个附件最多 10 MiB，每条消息最多 8 个；服务端校验附件归属、路径边界、普通文件和大小。用户消息保留 `📎 文件名` 作为展示记录。
 
+Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上传附件分开。链接目录内的 `INDEX.md` 由服务端生成，只包含授权知识库的文件清单；回合输入只附加简短索引说明，不再默认注入知识库全文。
+
 ### 6.3 队列、持久化和流
 
 - 每个会话独立 FIFO；同一会话的回合严格串行，不同会话可并行。OpenAI 兼容接口的临时请求按 Agent 串行。每个 Agent 同时最多执行 20 个回合，全局最多同时执行 100 个回合。进程内原子登记任务并保存 `agent_runs` 台账，每个 Agent 与全局的排队及运行总容量均为 500，超出返回 `429`。
@@ -251,7 +253,7 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 - 文件目录为 `minragdatadir/users/<userID>/knowledge_bases/<knowledgeBaseID>/`。原件按文件 ID 保存，逻辑文件名用于展示和下载。`files` JSON 元数据包括 `id`、`relative_path`、`converted_path`、`content_hash`、`size`、`media_type`、`conversion_status`、`converter_version`、`conversion_error`、`uploaded_by`、`created_at`、`updated_at`。
 - 每文件最多 1 MiB，每库最多 100 个文件，拒绝空文件和同名文件。普通文件校验 UTF-8 文本。配置 MarkItDown 后支持 `.docx`、`.xlsx`、`.pptx`，用临时文件调用转换器，30 秒超时，读取最多 1 MiB 有效 UTF-8 Markdown，保存原件和 `<fileID>.md`。转换失败返回 `422`，转换程序缺失返回 `503`。
 - 通过受数据根目录约束的文件操作访问文件。文件列表只返回授权元数据，下载按文件 ID 取原件，删除更新元数据并清理原件及副本。文件写入与 JSON 数组更新失败时清理本次写入，防止留下半条记录。
-- 回合开始时按所有者与 Agent 关联关系筛选知识库，优先读取已转换的 Markdown。单文件最多读取 16 KiB，合计约 64 KiB。将文档作为参考资料添加到回合输入，保留其来源标识并按数据处理。
+- Agent 绑定且启用的知识库以目录链接挂载到 Agent 工作目录的 `.minrag/knowledge/<知识库名称>/`，生成 `INDEX.md` 列出文件，由 Agent 按需读取。Windows 使用无需管理员权限的 junction，其他平台使用目录符号链接；重名目录追加知识库 ID 后缀。绑定、解绑、改名、归档及每次回合执行前同步链接，解绑或归档后移除。链接不可用时回退为文本注入：优先读取已转换的 Markdown，单文件最多 16 KiB，合计约 64 KiB，保留来源标识并按数据处理。目录链接让 Agent 对知识库文件具备与 Agent 进程相同的文件权限，默认 `danger-full-access` 部署需自行限制沙箱或做好知识库备份。
 
 ## 8. HTTP 启动顺序
 
@@ -315,7 +317,7 @@ Docker 部署从已构建的前端产物打包，运行目录为 `/app`。容器
 | Agent 隔离 | 两个 Agent 目录和会话独立；同一会话任务按序，不同会话及不同 Agent 可并发。验证单 Agent 20 个、全局 100 个执行上限和 500 个排队容量。用两个用户验证跨用户 API 及越界文件访问被拒绝。单独验证实际 App Server 沙箱限制其他 Agent 路径的读取与写入 |
 | Agent 配置 | 创建和修改 Agent 时保存系统提示词与 Skill，Skill 写入该 Agent 的 `.codex/skills/minrag-agent/SKILL.md` 并在下一回合被 Codex 使用；清空 Skill 后文件被移除，其他 Agent 不受影响 |
 | 数据目录 | 创建两个 Agent 时各自获得正确的工作目录。目录归属和规范化路径检查有效，越界路径及符号链接重定向均被拒绝 |
-| 知识库 | 验证创建、改名、归档、上传和下载，文件保存在本地数据目录。Office 文件生成 Markdown。验证上传大小限制、转换失败、越权下载与上下文读取上限。知识库关联后内容进入回合上下文，重复和并发关联只保留一行 |
+| 知识库 | 验证创建、改名、归档、上传和下载，文件保存在本地数据目录。Office 文件生成 Markdown。验证上传大小限制、转换失败、越权下载与文本注入上限。知识库关联后在 Agent 的 `.minrag/knowledge/` 生成目录链接和 `INDEX.md`，Codex 能读取链接中的文件；改名、归档、解绑后链接同步更新或移除。链接不可用时回退到文本注入。重复和并发关联只保留一行 |
 | 兼容 API | 用应用 API Key 请求模型列表和含历史的非流式及 SSE 聊天。无效 key、非法字段和越权 Agent 被拒绝 |
 | 前端 | 首页与自定义路径加载正常，产物为 `minragdatadir/front/index.html` 和 `assets/`。浅色和 shadcn 组件在桌面、移动端及系统深色偏好下保持一致。工作区能发消息，错误可读 |
 | 工程 | `go test ./...`、`go vet ./...`、`npm --prefix front run lint` 和 `npm --prefix front run build` 通过 |
