@@ -1,6 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
+  ArrowUp,
   Bot,
   BrainCircuit,
   Copy,
@@ -97,6 +98,24 @@ const emptyRunView: RunView = {
 
 const maxChatAttachments = 8
 const maxChatAttachmentSize = 10 * 1024 * 1024
+const messagePageSize = 20
+
+function prependMessages(older: ChatMessage[], current: ChatMessage[]): ChatMessage[] {
+  const known = new Set(current.map((message) => message.id))
+  return [...older.filter((message) => !known.has(message.id)), ...current]
+}
+
+function mergeLatestMessages(current: ChatMessage[], latest: ChatMessage[]): ChatMessage[] {
+  const combined = new Map<string, ChatMessage>()
+  for (const message of [...current, ...latest]) {
+    if (message.id.startsWith("local-")) continue
+    combined.set(message.id, message)
+  }
+  return Array.from(combined.values()).sort((left, right) => {
+    if (left.created_at === right.created_at) return left.id.localeCompare(right.id)
+    return left.created_at < right.created_at ? -1 : 1
+  })
+}
 
 type PendingAttachment = ChatAttachment & { preview?: string }
 
@@ -117,11 +136,18 @@ export function AgentWorkspace({
   const [uploadingAttachments, setUploadingAttachments] = useState(false)
   const [pageError, setPageError] = useState("")
   const [loadingMessages, setLoadingMessages] = useState(false)
+  const [hasMoreMessages, setHasMoreMessages] = useState(false)
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false)
   const [newConversationOpen, setNewConversationOpen] = useState(false)
   const [newConversationTitle, setNewConversationTitle] = useState("")
   const [conversationSearch, setConversationSearch] = useState("")
   const revealTimersRef = useRef<Record<string, number>>({})
   const conversationIdRef = useRef("")
+  const messageViewportRef = useRef<HTMLDivElement | null>(null)
+  const prependScrollHeightRef = useRef<number | null>(null)
+  const hasMoreMessagesRef = useRef(false)
+  const nextMessageCursorRef = useRef("")
+  const loadingOlderMessagesRef = useRef(false)
   const inFlightRef = useRef<Set<string>>(new Set())
   const attachmentInputRef = useRef<HTMLInputElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
@@ -166,13 +192,29 @@ export function AgentWorkspace({
   }, [])
 
   const loadMessages = useCallback(
-    async (conversationId: string) => {
+    async (conversationId: string, options?: { merge?: boolean }) => {
       const selected = conversationIdRef.current === conversationId
-      if (selected) setLoadingMessages(true)
+      if (selected && !options?.merge) {
+        setLoadingMessages(true)
+        setMessages([])
+        hasMoreMessagesRef.current = false
+        setHasMoreMessages(false)
+        nextMessageCursorRef.current = ""
+        loadingOlderMessagesRef.current = false
+        setLoadingOlderMessages(false)
+        prependScrollHeightRef.current = null
+      }
       try {
-        const list = await api.messages(currentAgent.id, conversationId)
+        const page = await api.messages(currentAgent.id, conversationId, { limit: messagePageSize })
         if (conversationIdRef.current === conversationId) {
-          setMessages(list)
+          if (options?.merge) {
+            setMessages((previous) => mergeLatestMessages(previous, page.messages))
+          } else {
+            setMessages(page.messages)
+            hasMoreMessagesRef.current = page.has_more
+            setHasMoreMessages(page.has_more)
+            nextMessageCursorRef.current = page.next_cursor
+          }
         }
       } catch (err) {
         if (conversationIdRef.current === conversationId) {
@@ -182,13 +224,61 @@ export function AgentWorkspace({
           }))
         }
       } finally {
-        if (conversationIdRef.current === conversationId) {
+        if (selected && !options?.merge) {
           setLoadingMessages(false)
         }
       }
     },
     [currentAgent.id, updateRunView],
   )
+
+  const loadOlderMessages = useCallback(async () => {
+    const conversationId = conversationIdRef.current
+    const cursor = nextMessageCursorRef.current
+    if (
+      !conversationId ||
+      !cursor ||
+      !hasMoreMessagesRef.current ||
+      loadingOlderMessagesRef.current
+    ) {
+      return
+    }
+    loadingOlderMessagesRef.current = true
+    setLoadingOlderMessages(true)
+    try {
+      const page = await api.messages(currentAgent.id, conversationId, {
+        limit: messagePageSize,
+        before: cursor,
+      })
+      if (conversationIdRef.current !== conversationId) return
+      const viewport = messageViewportRef.current
+      prependScrollHeightRef.current = viewport ? viewport.scrollHeight : null
+      setMessages((previous) => prependMessages(page.messages, previous))
+      hasMoreMessagesRef.current = page.has_more
+      setHasMoreMessages(page.has_more)
+      nextMessageCursorRef.current = page.next_cursor
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "加载更早消息失败")
+    } finally {
+      loadingOlderMessagesRef.current = false
+      setLoadingOlderMessages(false)
+    }
+  }, [currentAgent.id])
+
+  useLayoutEffect(() => {
+    const previousHeight = prependScrollHeightRef.current
+    if (previousHeight === null) return
+    prependScrollHeightRef.current = null
+    const viewport = messageViewportRef.current
+    if (!viewport) return
+    viewport.scrollTop += viewport.scrollHeight - previousHeight
+  }, [messages])
+
+  function handleMessageViewportScroll(event: React.UIEvent<HTMLDivElement>) {
+    if (event.currentTarget.scrollTop <= 80) {
+      void loadOlderMessages()
+    }
+  }
 
   const refreshActiveRun = useCallback(
     async (conversationId: string): Promise<ActiveRun | null> => {
@@ -226,6 +316,11 @@ export function AgentWorkspace({
     if (!conversation) {
       setMessages([])
       setLoadingMessages(false)
+      hasMoreMessagesRef.current = false
+      setHasMoreMessages(false)
+      nextMessageCursorRef.current = ""
+      loadingOlderMessagesRef.current = false
+      setLoadingOlderMessages(false)
       return
     }
     void loadMessages(conversation.id)
@@ -250,7 +345,7 @@ export function AgentWorkspace({
     const conversationId = conversation.id
     const timer = window.setInterval(() => {
       void refreshActiveRun(conversationId).then((run) => {
-        if (!run) void loadMessages(conversationId)
+        if (!run) void loadMessages(conversationId, { merge: true })
       })
     }, 3000)
     return () => window.clearInterval(timer)
@@ -472,7 +567,7 @@ export function AgentWorkspace({
       if (finalText) {
         await revealText(conversationId, finalText)
       }
-      await loadMessages(conversationId)
+      await loadMessages(conversationId, { merge: true })
       clearPendingAttachments(attachments)
       updateRunView(conversationId, (view) => ({ ...view, draft: "" }))
     } catch (err) {
@@ -664,8 +759,34 @@ export function AgentWorkspace({
                 defaultScrollPosition="end"
               >
                 <MessageScroller className="min-h-0 flex-1">
-                  <MessageScrollerViewport aria-label="对话消息">
+                  <MessageScrollerViewport
+                    ref={messageViewportRef}
+                    aria-label="对话消息"
+                    onScroll={handleMessageViewportScroll}
+                  >
                     <MessageScrollerContent className="mx-auto w-full max-w-6xl gap-5 px-4 py-6 md:px-6">
+                      {messages.length > 0 && (hasMoreMessages || messages.length > messagePageSize) ? (
+                        <div className="flex justify-center">
+                          {hasMoreMessages ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={loadingOlderMessages}
+                              onClick={() => void loadOlderMessages()}
+                            >
+                              {loadingOlderMessages ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <ArrowUp className="size-3.5" />
+                              )}
+                              {loadingOlderMessages ? "正在加载…" : "加载更早的消息"}
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">没有更早的消息了</span>
+                          )}
+                        </div>
+                      ) : null}
                       {loadingMessages ? (
                         <div className="flex justify-center py-6">
                           <Loader2 className="size-5 animate-spin text-muted-foreground" />

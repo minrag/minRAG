@@ -86,6 +86,12 @@ export type Message = {
   created_at: string
 }
 
+export type MessagePage = {
+  messages: Message[]
+  has_more: boolean
+  next_cursor: string
+}
+
 export type RunStep = {
   id: string
   kind: string
@@ -195,8 +201,15 @@ export const api = {
   createConversation(agentId: string, title: string) {
     return request<Conversation>("POST", `agents/${agentId}/conversations`, { title })
   },
-  messages(agentId: string, conversationId: string) {
-    return request<Message[]>("GET", `agents/${agentId}/conversations/${conversationId}/messages`)
+  messages(agentId: string, conversationId: string, params?: { limit?: number; before?: string }) {
+    const query = new URLSearchParams()
+    if (params?.limit) query.set("limit", String(params.limit))
+    if (params?.before) query.set("before", params.before)
+    const search = query.toString()
+    return request<MessagePage>(
+      "GET",
+      `agents/${agentId}/conversations/${conversationId}/messages${search ? `?${search}` : ""}`,
+    )
   },
   activeTurns(agentId: string, conversationId: string) {
     return request<ActiveRun[]>("GET", `agents/${agentId}/conversations/${conversationId}/turns`)

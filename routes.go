@@ -22,6 +22,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -663,7 +664,7 @@ func funcCreateConversation(ctx context.Context, c *app.RequestContext) {
 	retJson(c, http.StatusCreated, map[string]interface{}{"id": conversation.Id, "title": conversation.Title})
 }
 
-// funcConversationMessages 查询会话消息
+// funcConversationMessages 分页查询会话消息
 func funcConversationMessages(ctx context.Context, c *app.RequestContext) {
 	userId := currentUserId(c)
 	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
@@ -676,12 +677,47 @@ func funcConversationMessages(ctx context.Context, c *app.RequestContext) {
 		retError(c, http.StatusNotFound, "conversation not found")
 		return
 	}
+	limit := 20
+	if rawLimit := c.Query("limit"); rawLimit != "" {
+		parsed, parseErr := strconv.Atoi(rawLimit)
+		if parseErr != nil || parsed <= 0 {
+			retError(c, http.StatusBadRequest, "invalid limit")
+			return
+		}
+		limit = parsed
+	}
+	if limit > 100 {
+		limit = 100
+	}
 	finder := zorm.NewSelectFinder(tableMessagesName).Append(
-		"WHERE conversation_id=? ORDER BY created_at, id", conversation.Id)
-	messages := make([]Message, 0)
+		"WHERE conversation_id=?", conversation.Id)
+	if before := c.Query("before"); before != "" {
+		beforeCreatedAt, beforeId, ok := strings.Cut(before, "|")
+		if !ok || beforeCreatedAt == "" || beforeId == "" {
+			retError(c, http.StatusBadRequest, "invalid message cursor")
+			return
+		}
+		finder.Append(
+			"AND (created_at < ? OR (created_at = ? AND id < ?))",
+			beforeCreatedAt, beforeCreatedAt, beforeId)
+	}
+	finder.Append("ORDER BY created_at DESC, id DESC LIMIT ?", limit+1)
+	messages := make([]Message, 0, limit+1)
 	if err := zorm.Query(ctx, finder, &messages, nil); err != nil {
 		retError(c, http.StatusInternalServerError, "query messages failed")
 		return
+	}
+	hasMore := len(messages) > limit
+	if hasMore {
+		messages = messages[:limit]
+	}
+	nextCursor := ""
+	if hasMore && len(messages) > 0 {
+		oldest := messages[len(messages)-1]
+		nextCursor = string(oldest.CreatedAt) + "|" + oldest.Id
+	}
+	for left, right := 0, len(messages)-1; left < right; left, right = left+1, right-1 {
+		messages[left], messages[right] = messages[right], messages[left]
 	}
 	data := make([]map[string]interface{}, 0, len(messages))
 	for _, message := range messages {
@@ -692,7 +728,11 @@ func funcConversationMessages(ctx context.Context, c *app.RequestContext) {
 			"created_at": message.CreatedAt,
 		})
 	}
-	retJson(c, http.StatusOK, data)
+	retJson(c, http.StatusOK, map[string]interface{}{
+		"messages":    data,
+		"has_more":    hasMore,
+		"next_cursor": nextCursor,
+	})
 }
 
 // funcListApiKeys 查询 API Key
