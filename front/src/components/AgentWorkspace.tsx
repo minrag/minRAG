@@ -4,7 +4,6 @@ import {
   Bot,
   BrainCircuit,
   Copy,
-  Download,
   Edit,
   FileText,
   Image as ImageIcon,
@@ -12,25 +11,20 @@ import {
   Loader2,
   MessageSquare,
   MessagesSquare,
-  MoreHorizontal,
   Paperclip,
   RefreshCw,
   Search,
   Send,
-  Settings,
   Square,
   Terminal,
-  Trash2,
   Wrench,
   X,
 } from "lucide-react"
 import { toast } from "sonner"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Badge } from "@/components/ui/badge"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -39,14 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message"
@@ -60,10 +47,7 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import {
   Trace,
@@ -82,10 +66,7 @@ import {
   type Agent,
   type ChatAttachment,
   type Conversation,
-  type KnowledgeBase,
-  type KnowledgeFileMeta,
   type Message as ChatMessage,
-  type ModelProfile,
   type RunStep,
 } from "@/lib/api"
 
@@ -122,37 +103,23 @@ type PendingAttachment = ChatAttachment & { preview?: string }
 export function AgentWorkspace({
   agent,
   onBack,
-  onUpdated,
 }: {
   agent: Agent
   onBack: () => void
-  onUpdated: (agent: Agent) => void
 }) {
-  const [currentAgent, setCurrentAgent] = useState(agent)
-  const [models, setModels] = useState<ModelProfile[]>([])
+  const currentAgent = agent
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
-  const [linkedKbs, setLinkedKbs] = useState<{ id: string; name: string }[]>([])
-  const [allKbs, setAllKbs] = useState<KnowledgeBase[]>([])
   const [runViews, setRunViews] = useState<Record<string, RunView>>({})
   const [input, setInput] = useState("")
   const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([])
   const [uploadingAttachments, setUploadingAttachments] = useState(false)
   const [pageError, setPageError] = useState("")
   const [loadingMessages, setLoadingMessages] = useState(false)
-  const [tab, setTab] = useState<"chat" | "files">("chat")
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [linkOpen, setLinkOpen] = useState(false)
-  const [archiveOpen, setArchiveOpen] = useState(false)
   const [newConversationOpen, setNewConversationOpen] = useState(false)
   const [newConversationTitle, setNewConversationTitle] = useState("")
   const [conversationSearch, setConversationSearch] = useState("")
-  const [linkSelection, setLinkSelection] = useState<string[]>([])
-  const [settingsName, setSettingsName] = useState(agent.name)
-  const [settingsInstructions, setSettingsInstructions] = useState(agent.instructions)
-  const [settingsModel, setSettingsModel] = useState(agent.model_id || "default")
-  const [saving, setSaving] = useState(false)
   const revealTimersRef = useRef<Record<string, number>>({})
   const conversationIdRef = useRef("")
   const inFlightRef = useRef<Set<string>>(new Set())
@@ -160,7 +127,6 @@ export function AgentWorkspace({
   const imageInputRef = useRef<HTMLInputElement>(null)
   const previewUrlsRef = useRef<string[]>([])
 
-  const linkedIds = useMemo(() => new Set(linkedKbs.map((kb) => kb.id)), [linkedKbs])
   const filteredConversations = useMemo(() => {
     const keyword = conversationSearch.trim().toLowerCase()
     if (!keyword) return conversations
@@ -241,13 +207,11 @@ export function AgentWorkspace({
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([api.models(), api.conversations(currentAgent.id), api.agentKnowledgeBases(currentAgent.id), api.knowledgeBases()])
-      .then(([modelList, conversationList, linkedList, kbList]) => {
+    api
+      .conversations(currentAgent.id)
+      .then((conversationList) => {
         if (cancelled) return
-        setModels(modelList)
         setConversations(conversationList)
-        setLinkedKbs(linkedList)
-        setAllKbs(kbList)
         setConversation((previous) => previous ?? conversationList[0] ?? null)
       })
       .catch((err: unknown) => {
@@ -552,69 +516,10 @@ export function AgentWorkspace({
       setConversation(created)
       setNewConversationOpen(false)
       setNewConversationTitle("")
-      setTab("chat")
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "创建会话失败")
     }
   }
-
-  async function saveSettings(event: React.FormEvent) {
-    event.preventDefault()
-    setSaving(true)
-    try {
-      await api.updateAgent(currentAgent.id, {
-        name: settingsName.trim(),
-        instructions: settingsInstructions,
-        model_id: settingsModel === "default" ? "" : settingsModel,
-      })
-      const updated: Agent = {
-        ...currentAgent,
-        name: settingsName.trim(),
-        instructions: settingsInstructions,
-        model_id: settingsModel === "default" ? "" : settingsModel,
-      }
-      setCurrentAgent(updated)
-      onUpdated(updated)
-      setSettingsOpen(false)
-      toast.success("已保存")
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "保存失败")
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function saveLinks() {
-    const desired = new Set(linkSelection)
-    const added = linkSelection.filter((id) => !linkedIds.has(id))
-    const removed = linkedKbs.filter((kb) => !desired.has(kb.id)).map((kb) => kb.id)
-    setSaving(true)
-    try {
-      for (const id of added) await api.bindKnowledgeBase(currentAgent.id, id)
-      for (const id of removed) await api.unbindKnowledgeBase(currentAgent.id, id)
-      const refreshed = await api.agentKnowledgeBases(currentAgent.id)
-      setLinkedKbs(refreshed)
-      setLinkOpen(false)
-      toast.success("资料关联已更新")
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "更新关联失败")
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function archiveAgent() {
-    try {
-      await api.archiveAgent(currentAgent.id)
-      toast.success("智能体已归档")
-      setArchiveOpen(false)
-      onBack()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "归档失败")
-    }
-  }
-
-  const modelName = models.find((model) => model.id === currentAgent.model_id)?.name
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
@@ -670,7 +575,6 @@ export function AgentWorkspace({
                     )}
                     onClick={() => {
                       setConversation(item)
-                      setTab("chat")
                     }}
                   >
                     <div className="flex min-w-0 gap-2">
@@ -707,7 +611,7 @@ export function AgentWorkspace({
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border bg-card shadow-xs">
-          <Tabs value={tab} onValueChange={(value) => setTab(value as "chat" | "files")} className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col">
             <div className="flex flex-none items-center justify-between gap-2 border-b bg-card p-4">
               <div className="flex min-w-0 items-center gap-2 lg:gap-4">
                 <Button
@@ -725,10 +629,11 @@ export function AgentWorkspace({
                   </AvatarFallback>
                 </Avatar>
                 <div className="min-w-0">
-                  <span className="block truncate text-sm font-medium lg:text-base">{currentAgent.name}</span>
+                  <span className="block truncate text-sm font-medium lg:text-base">
+                    {conversation?.title || "新对话"}
+                  </span>
                   <span className="block max-w-40 truncate text-xs text-muted-foreground lg:max-w-md lg:text-sm">
-                    {modelName ?? "默认模型"}
-                    {currentAgent.instructions ? ` · ${currentAgent.instructions}` : ""}
+                    {currentAgent.name}
                   </span>
                 </div>
               </div>
@@ -740,14 +645,6 @@ export function AgentWorkspace({
                     取消
                   </Button>
                 ) : null}
-                <TabsList className="h-8">
-                  <TabsTrigger value="chat" className="px-2.5 text-xs">
-                    对话
-                  </TabsTrigger>
-                  <TabsTrigger value="files" className="px-2.5 text-xs">
-                    资料
-                  </TabsTrigger>
-                </TabsList>
                 <Button
                   variant="ghost"
                   size="icon"
@@ -757,32 +654,10 @@ export function AgentWorkspace({
                 >
                   <RefreshCw className="size-4" />
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="rounded-full"
-                  title="智能体设置"
-                  onClick={() => setSettingsOpen(true)}
-                >
-                  <Settings className="size-4" />
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="rounded-full text-muted-foreground">
-                      <MoreHorizontal className="size-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem variant="destructive" onClick={() => setArchiveOpen(true)}>
-                      <Trash2 className="size-4" />
-                      归档智能体
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
               </div>
             </div>
 
-            <TabsContent value="chat" className="mt-0 flex min-h-0 flex-1 flex-col">
+            <div className="mt-0 flex min-h-0 flex-1 flex-col">
               <MessageScrollerProvider
                 key={conversation?.id ?? "empty"}
                 autoScroll
@@ -1130,145 +1005,10 @@ export function AgentWorkspace({
                 </p>
                 </div>
               </div>
-            </TabsContent>
-
-            <TabsContent value="files" className="mt-0 min-h-0 flex-1">
-              <ScrollArea className="h-full">
-                <div className="flex flex-col gap-4 p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-medium">关联资料</h3>
-                      <p className="text-xs text-muted-foreground">已关联到当前 Agent 的知识库。</p>
-                    </div>
-                    <Button variant="outline" size="sm" onClick={() => {
-                      setLinkSelection(linkedKbs.map((kb) => kb.id))
-                      setLinkOpen(true)
-                    }}>
-                      <Paperclip className="size-4" />
-                      关联知识库
-                    </Button>
-                  </div>
-                  {linkedKbs.length === 0 ? (
-                    <Empty>
-                      <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                          <FileText />
-                        </EmptyMedia>
-                        <EmptyTitle>暂无关联资料</EmptyTitle>
-                        <EmptyDescription>在知识库页面创建资料，然后关联到当前 Agent。</EmptyDescription>
-                      </EmptyHeader>
-                    </Empty>
-                  ) : (
-                    <div className="flex flex-col gap-3">
-                      {linkedKbs.map((kb) => (
-                        <KnowledgeBasePreview key={kb.id} kb={kb} label="知识库" />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </ScrollArea>
-            </TabsContent>
-          </Tabs>
+            </div>
+          </div>
         </div>
       </section>
-
-      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <DialogContent>
-          <form onSubmit={saveSettings}>
-            <DialogHeader>
-              <DialogTitle>智能体设置</DialogTitle>
-              <DialogDescription>修改名称、指令和使用的模型。</DialogDescription>
-            </DialogHeader>
-            <FieldGroup className="py-4">
-              <Field>
-                <FieldLabel htmlFor="ws-name">名称</FieldLabel>
-                <Input
-                  id="ws-name"
-                  value={settingsName}
-                  onChange={(event) => setSettingsName(event.target.value)}
-                  required
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="ws-instructions">系统提示词</FieldLabel>
-                <Textarea
-                  id="ws-instructions"
-                  value={settingsInstructions}
-                  onChange={(event) => setSettingsInstructions(event.target.value)}
-                  rows={5}
-                />
-              </Field>
-              <Field>
-                <FieldLabel>模型</FieldLabel>
-                <Select value={settingsModel} onValueChange={setSettingsModel}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="default">使用全局默认模型</SelectItem>
-                    {models.map((model) => (
-                      <SelectItem key={model.id} value={model.id}>
-                        {model.name} ({model.model})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            </FieldGroup>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setSettingsOpen(false)}>
-                取消
-              </Button>
-              <Button type="submit" disabled={saving || !settingsName.trim()}>
-                {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-                保存
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={linkOpen} onOpenChange={setLinkOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>关联知识库</DialogTitle>
-            <DialogDescription>选择当前用户拥有的知识库关联到该 Agent。</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-2 py-4">
-            {allKbs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">还没有知识库。</p>
-            ) : (
-              allKbs.map((kb) => (
-                <label
-                  key={kb.id}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm"
-                >
-                  <Checkbox
-                    checked={linkSelection.includes(kb.id)}
-                    onCheckedChange={(checked) => {
-                      setLinkSelection((previous) =>
-                        checked === true
-                          ? [...previous, kb.id]
-                          : previous.filter((id) => id !== kb.id),
-                      )
-                    }}
-                  />
-                  {kb.name}
-                </label>
-              ))
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setLinkOpen(false)}>
-              取消
-            </Button>
-            <Button onClick={saveLinks} disabled={saving}>
-              {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-              保存关联
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <Dialog open={newConversationOpen} onOpenChange={setNewConversationOpen}>
         <DialogContent>
@@ -1300,22 +1040,6 @@ export function AgentWorkspace({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={archiveOpen} onOpenChange={setArchiveOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>归档智能体</DialogTitle>
-            <DialogDescription>归档后不再出现在列表中，历史会话和文件仍保留。</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setArchiveOpen(false)}>
-              取消
-            </Button>
-            <Button variant="destructive" onClick={archiveAgent}>
-              归档
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   )
 }
@@ -1557,73 +1281,4 @@ function formatDayLabel(key: string) {
   const [year, month, day] = key.split("-")
   if (!year || !month || !day) return key
   return `${year}年${Number(month)}月${Number(day)}日`
-}
-
-function KnowledgeBasePreview({ kb, label }: { kb: { id: string; name: string }; label: string }) {
-  const [files, setFiles] = useState<KnowledgeFileMeta[]>([])
-  const [loading, setLoading] = useState(true)
-  const [expanded, setExpanded] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    api
-      .knowledgeFiles(kb.id)
-      .then((list) => {
-        if (!cancelled) setFiles(list)
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [kb.id])
-
-  return (
-    <div className="rounded-xl border">
-      <button
-        type="button"
-        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <FileText className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-sm font-medium">{kb.name}</span>
-        </span>
-        <span className="flex items-center gap-2">
-          <Badge variant="secondary">{label}</Badge>
-          <Badge variant="outline">{files.length} 个文件</Badge>
-        </span>
-      </button>
-      {expanded ? (
-        <div className="border-t px-4 py-3">
-          <Separator className="mb-3" />
-          {loading ? (
-            <Loader2 className="size-4 animate-spin text-muted-foreground" />
-          ) : files.length === 0 ? (
-            <p className="text-xs text-muted-foreground">暂无文件</p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {files.map((file) => (
-                <div key={file.id} className="flex items-center justify-between gap-2 text-sm">
-                  <span className="min-w-0 truncate">{file.name}</span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="下载"
-                    onClick={() =>
-                      void api.downloadKnowledgeFile(kb.id, file).catch(() => toast.error("下载失败"))
-                    }
-                  >
-                    <Download className="size-4" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : null}
-    </div>
-  )
 }

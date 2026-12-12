@@ -319,7 +319,7 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
           {view === "agents" ? (
             routeAgentId ? (
               agent && agent.id === routeAgentId ? (
-                <AgentWorkspace key={agent.id} agent={agent} onBack={closeAgent} onUpdated={setLoadedAgent} />
+                <AgentWorkspace key={agent.id} agent={agent} onBack={closeAgent} />
               ) : agentLoading ? (
                 <div className="flex h-full items-center justify-center">
                   <Loader2 className="size-6 animate-spin text-muted-foreground" />

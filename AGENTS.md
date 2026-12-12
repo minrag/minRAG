@@ -269,7 +269,7 @@ Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上�
 - 在 `front` 配好上述项目后，用如下命令生成组件，CLI 使用执行时的最新稳定版。组件文件放在 `src/components/ui`。第一次安装使用 `npm install` 产出锁文件，提交锁文件。后续构建使用 `npm ci`。
 
 ```powershell
-npx shadcn@latest add alert avatar badge button card dialog dropdown-menu empty field input input-group item label scroll-area select separator sheet sonner tabs textarea tooltip
+npx shadcn@latest add alert avatar badge button card command dialog dropdown-menu empty field input input-group item label popover scroll-area select separator sheet sonner tabs textarea tooltip
 npx shadcn@latest add message bubble message-scroller attachment checkbox trace collapsible
 ```
 
@@ -282,7 +282,7 @@ npx shadcn@latest add message bubble message-scroller attachment checkbox trace 
 
 - **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色、卡片与弹层、侧栏均使用 `#ffffff`，主文字使用深石板色（`oklch(0.129 0.042 264.695)`），边框使用浅灰（`oklch(0.929 0.013 255.508)`），操作强调色使用深石板色（`oklch(0.208 0.042 265.755)`），与 shadcn-admin 的中性 slate 配色一致。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。
 - 按钮、表单、输入、弹窗、下拉、标签页、卡片、提示、确认及空状态均复用 shadcn/ui。业务布局组合这些组件。移动端用 Sheet 导航和单列布局，桌面用侧栏和内容区。可见控件应有明确用途，统一提供载入、空列表、错误和禁用反馈。
-- 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。Agent 工作区支持创建、改名、修改系统提示词、选择模型、归档、关联知识库；工作区包含会话列表、对话区和文件视图。知识库支持创建、改名、归档、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
+- 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。智能体列表支持创建、设置和归档；创建与设置使用相同字段：名称、系统提示词、模型和知识库关联。知识库关联使用可搜索的下拉多选，已选项以标签展示，适配知识库较多的情况。Agent 工作区为对话界面，包含会话列表、对话区和输入区。知识库支持创建、改名、归档、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
 - 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。输入区提供附件和图片按钮、待发送附件预览与移除、拖入或粘贴图片，附件随回合提交。不同会话可同时发送，每个会话独立维护流式草稿、思考摘要、工具步骤与取消状态；同一会话的回合仍按顺序执行。刷新后读取数据库消息。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区参照主流大模型聊天界面：内容居中并限制宽度，助手消息带头像且以无气泡正文展示，用户消息使用右侧气泡，日期分隔使用小标签，消息时间显示到秒，输入区为居中的圆角组合框。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble`、`Trace` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。助手消息和流式草稿使用 Streamdown 渲染 GFM Markdown（按 shadcn AI Elements 的 `MessageResponse` 模式封装为 `front/src/components/ui/message-response.tsx`），用户消息保留纯文本；`index.css` 引入 `streamdown/styles.css`，并用相对自身位置的 `@source "../node_modules/streamdown/dist/*.js"` 扫描 Streamdown 生成的工具类。这些类若未编译，代码块的复制和下载按钮会继承 `pointer-events: none` 而无法点击。思考摘要和工具步骤使用 `Trace` 折叠展示，仅保留当前运行过程，刷新后以数据库消息为准；思考摘要、工具步骤和助手输出文本按事件到达顺序编入同一条运行时间线，体现思考、输出与命令执行的先后关系。
 
 ## 10. 安装、构建与启动
@@ -315,7 +315,7 @@ Docker 部署从已构建的前端产物打包，运行目录为 `/app`。容器
 | 数据目录 | 创建两个 Agent 时各自获得正确的工作目录。目录归属和规范化路径检查有效，越界路径及符号链接重定向均被拒绝 |
 | 知识库 | 验证创建、改名、归档、上传和下载，文件保存在本地数据目录。Office 文件生成 Markdown。验证上传大小限制、转换失败、越权下载与文本注入上限。知识库关联后在 Agent 的 `.minrag/knowledge/` 生成目录链接和 `INDEX.md`，Codex 能读取链接中的文件；改名、归档、解绑后链接同步更新或移除。链接不可用时回退到文本注入。重复和并发关联只保留一行 |
 | 兼容 API | 用应用 API Key 请求模型列表和含历史的非流式及 SSE 聊天。无效 key、非法字段和越权 Agent 被拒绝 |
-| 前端 | 首页与自定义路径加载正常，产物为 `minragdatadir/front/index.html` 和 `assets/`。浅色和 shadcn 组件在桌面、移动端及系统深色偏好下保持一致。工作区能发消息，错误可读 |
+| 前端 | 首页与自定义路径加载正常，产物为 `minragdatadir/front/index.html` 和 `assets/`。浅色和 shadcn 组件在桌面、移动端及系统深色偏好下保持一致。智能体列表的新建和设置使用相同字段并可保存名称、提示词、模型和知识库关联；工作区标题显示当前会话名称，能发消息，错误可读 |
 | 工程 | `go test ./...`、`go vet ./...`、`npm --prefix front run lint` 和 `npm --prefix front run build` 通过 |
 
 协议联调使用临时 SQLite 与本地 Responses 测试服务，验证 Codex 初始化、thread 续接、流式事件、取消及 Agent 文件隔离。部署时再用目标模型配置运行端到端测试。
