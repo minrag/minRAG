@@ -63,7 +63,7 @@ export function LoginPage({ onLogin }: { onLogin: (me: Me) => void }) {
             智能体工作区。
           </h1>
           <p className="mt-4 text-sm leading-relaxed text-primary-foreground/65">
-            每个智能体拥有独立项目目录、系统提示词、Skill 与会话。由 Codex App Server 驱动，本地管理知识与运行状态。
+            每个智能体拥有独立项目目录、系统提示词与会话。由 Codex App Server 驱动，本地管理知识与运行状态。
           </p>
           <div className="mt-8 grid gap-3 text-sm text-primary-foreground/80">
             <div className="flex items-center gap-3">

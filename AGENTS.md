@@ -36,7 +36,6 @@ minrag/
 ├── codex.go / responsesProxy.go / runtimeSettings.go  App Server 适配、兼容代理和运行参数解析
 ├── runs.go / runRoutes.go         队列、运行状态、持久对话和 SSE
 ├── agentDirectories.go            Agent 工作目录管理与路径校验
-├── agentSkills.go                 Agent 系统 Skill 的 SKILL.md 同步
 ├── knowledgeFiles.go              知识库文件操作和 Office 转换
 ├── frontend.go                    HTML 和静态资源
 ├── front/
@@ -148,7 +147,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `api_keys` | `id` 主键，`user_id` 引用用户，`key_hash` 唯一，`name`、`last_used_at`、`expires_at`、`revoked_at`、`created_at` |
 | `models` | 第 3.4 节字段，`id` 主键，`name` 唯一 |
 | `settings` | 字符串主键 `id = 'default-setting'`，第 3.3 节字段，全局单行 |
-| `agents` | `id` 主键，`owner_user_id` 引用用户，`name`、`instructions`、`skill`、`root_path` 唯一、`model_id`、`status`，另有 `UNIQUE(id, owner_user_id)` |
+| `agents` | `id` 主键，`owner_user_id` 引用用户，`name`、`instructions`、`root_path` 唯一、`model_id`、`status`，另有 `UNIQUE(id, owner_user_id)` |
 | `knowledge_bases` | `id` 主键，`owner_user_id` 引用用户，`name`、唯一 `root_path`、`status`、`files`，另有 `UNIQUE(id, owner_user_id)` |
 | `agent_knowledge_bases` | `agent_id`、`knowledge_base_id` 组成主键，另有 `owner_user_id`、`created_at`。两组复合外键分别引用 Agent 和知识库的 ID 与所有者 |
 | `conversations` | `id` 主键，`agent_id`、`user_id` 共同引用 Agent 和所有者，另有 `title`、`app_server_thread_id`、`status`、`UNIQUE(id, agent_id)` |
@@ -157,7 +156,6 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 
 - 所有列为 `NOT NULL`。全部单列主键及复合主键列使用字符串类型。全局设置的固定主键值为 `'default-setting'`。可选字符串和可空业务引用采用空字符串默认值，非空业务引用在服务层验证。业务资源 `status` 约束为 `0/1`，分别表示禁用或活跃。Agent、知识库归档更新为 `0`。任务记录 `1` 表示待执行或执行中，`0` 表示已结束，具体状态由运行数据区分。
 - 知识库归创建它的用户所有，文件保存在本地数据目录。Agent 通过 `agent_knowledge_bases` 显式关联用户拥有的知识库，关联关系由服务端校验。`files` 默认是空 JSON 数组，用 SQLite TEXT 或 PostgreSQL JSONB，验证根节点为数组。Go 文件集合实现 `driver.Valuer` 和 `sql.Scanner`。
-- `agents.skill` 保存一个 Agent 专属的系统 Skill 正文，最多 64 KiB 且必须是有效 UTF-8。服务端把它写入工作目录下的 `.codex/skills/minrag-agent/SKILL.md`，自动生成 `name` 与 `description` frontmatter；内容为空时删除该 Skill 目录。创建和修改 Agent 时同步更新文件，任务执行前再次按数据库记录同步。Skill 随工作目录被 Codex 发现，不影响其他 Agent。
 - 索引覆盖 Agent 与知识库的 `(owner_user_id, status)`、消息的 `(conversation_id, created_at, id)`、任务的 `(agent_id, status, created_at, id)`。会话 thread ID 与任务 API request ID 分别对非空值建立部分唯一索引。
 - SQLite 将时间保存为文本。PostgreSQL 必填业务时间使用 `TIMESTAMP WITHOUT TIME ZONE`，可选时间用文本表示空值或格式化时间。应用使用部署本地时区，国内部署统一设为 `Asia/Shanghai`。消息和任务时间可保留微秒。对外 OpenAI 响应的 `created` 使用 Unix 秒。
 - Go 实体嵌入 `zorm.EntityStruct`，声明 `column`、`json` 标签和 `GetTableName()`。表名在 `minragEntity.go` 集中定义为常量，实体的 `GetTableName()`、查询、联表、子查询和写操作统一引用这些常量。动态选择的表也必须来自代码内定义的常量集合。
@@ -182,7 +180,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | --- | --- |
 | `POST /auth/login` 与 `GET /auth/me` | 登录提交 `{email,password}`，返回 `{token,expires_at}`。当前用户返回 `{id,email,system_role}` |
 | `GET /models` | 返回激活的模型预设。展示字段为 `id`、`name`、`model`（映射 `model_name`）、`reasoning_effort`、`service_tier`、`status` |
-| `GET /agents`、`POST /agents`、`PATCH /agents/{id}`、`DELETE /agents/{id}` | 列表、创建、修改、归档。输入 `name`、`instructions`、可空的 `skill`、`model_id`。默认模型由空引用表示 |
+| `GET /agents`、`POST /agents`、`PATCH /agents/{id}`、`DELETE /agents/{id}` | 列表、创建、修改、归档。输入 `name`、`instructions`、`model_id`。默认模型由空引用表示 |
 | `POST /agents/{id}/attachments` 与 `DELETE /agents/{id}/attachments/{attachment}` | 上传或删除对话附件。上传使用 `multipart/form-data` 的 `file` 字段，单文件最多 10 MiB，返回 `id`、`name`、`path`、`media_type`、`size`、`image` |
 | `GET /knowledge-bases`、`POST /knowledge-bases`、`PATCH /knowledge-bases/{id}`、`DELETE /knowledge-bases/{id}` | 列表、创建、改名、归档。创建输入只有 `name` |
 | `GET /knowledge-bases/{id}/files` 与 `POST /knowledge-bases/{id}/files` | 文件元数据列表。上传使用 `multipart/form-data` 的 `file` 字段 |
@@ -233,8 +231,6 @@ wire_api = "responses"
 
 Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计算的路径一致。规范化数据根目录，验证目标为目录，拒绝越界路径、符号链接重定向与错误映射。创建 Agent 时生成目录和数据库记录，数据库写入失败时清理本次新建的空目录。
 
-每个 Agent 的系统 Skill 保存在自身工作目录的 `.codex/skills/minrag-agent/SKILL.md`。创建或修改 Agent 后，以及每次任务调用 App Server 前，服务端按 `agents.skill` 重写该文件；清空 Skill 时移除整个 `minrag-agent` 目录。Skill 由 Codex 按工作目录发现，与全局 `CODEX_HOME` 的 Skill 相互独立。
-
 对话附件保存在 Agent 工作目录的 `.minrag/uploads/`，每个附件使用随机 ID 保存原件和同名 `.json` 元数据。图片按 `localImage` 输入项交给 App Server，其他文件在回合文本中附带相对路径，由 Agent 按需读取。单个附件最多 10 MiB，每条消息最多 8 个；服务端校验附件归属、路径边界、普通文件和大小。用户消息保留 `📎 文件名` 作为展示记录。
 
 Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上传附件分开。链接目录内的 `INDEX.md` 由服务端生成，只包含授权知识库的文件清单；回合输入只附加简短索引说明，不再默认注入知识库全文。
@@ -242,7 +238,7 @@ Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上�
 ### 6.3 队列、持久化和流
 
 - 每个会话独立 FIFO；同一会话的回合严格串行，不同会话可并行。OpenAI 兼容接口的临时请求按 Agent 串行。每个 Agent 同时最多执行 20 个回合，全局最多同时执行 100 个回合。进程内原子登记任务并保存 `agent_runs` 台账，每个 Agent 与全局的排队及运行总容量均为 500，超出返回 `429`。
-- 同一 Agent 的并发会话共享工作目录、Skill 和全局 `CODEX_HOME`，命令、文件写入及项目状态可能互相影响；需要强隔离时拆分为不同 Agent。
+- 同一 Agent 的并发会话共享工作目录和全局 `CODEX_HOME`，命令、文件写入及项目状态可能互相影响；需要强隔离时拆分为不同 Agent。
 - 工作区发送消息时选择现有会话，首次发送可先创建应用会话。入队后开始执行，重新验证 Agent、目录、会话与模型，保存用户消息，再调用 App Server。成功后在同一事务中写入 assistant 消息与 run 结束状态。
 - 应用 SSE 使用 `data: <JSON>\n\n`，JSON 包含 `id`、`state` 与可选 `delta`、`text`、`error`、`reasoning_delta`、`reasoning`、`step`、`steps`。推理摘要和工具步骤仅用于当前运行过程展示，不写入消息记录，刷新后以持久消息为准。状态为 `queued`、`running`、`completed`、`failed` 或 `cancelled`。执行期间发送心跳，终态后发送 `data: [DONE]`。应用内 SSE 断开后任务继续执行，刷新后可重新查询消息与活动任务。
 - 取消对运行上下文生效，终止相关子进程。服务重启后将未完成任务标记为中断，保留已保存的消息，用户可以继续原会话。App Server 历史存在时从对应 thread 恢复，恢复失败时保留应用历史并反馈错误。
@@ -286,7 +282,7 @@ npx shadcn@latest add message bubble message-scroller attachment checkbox trace 
 
 - **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色、卡片与弹层、侧栏均使用 `#ffffff`，主文字使用深石板色（`oklch(0.129 0.042 264.695)`），边框使用浅灰（`oklch(0.929 0.013 255.508)`），操作强调色使用深石板色（`oklch(0.208 0.042 265.755)`），与 shadcn-admin 的中性 slate 配色一致。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。
 - 按钮、表单、输入、弹窗、下拉、标签页、卡片、提示、确认及空状态均复用 shadcn/ui。业务布局组合这些组件。移动端用 Sheet 导航和单列布局，桌面用侧栏和内容区。可见控件应有明确用途，统一提供载入、空列表、错误和禁用反馈。
-- 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。Agent 工作区支持创建、改名、修改系统提示词和系统 Skill、选择模型、归档、关联知识库；工作区包含会话列表、对话区和文件视图。知识库支持创建、改名、归档、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
+- 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。Agent 工作区支持创建、改名、修改系统提示词、选择模型、归档、关联知识库；工作区包含会话列表、对话区和文件视图。知识库支持创建、改名、归档、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
 - 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。输入区提供附件和图片按钮、待发送附件预览与移除、拖入或粘贴图片，附件随回合提交。不同会话可同时发送，每个会话独立维护流式草稿、思考摘要、工具步骤与取消状态；同一会话的回合仍按顺序执行。刷新后读取数据库消息。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区参照主流大模型聊天界面：内容居中并限制宽度，助手消息带头像且以无气泡正文展示，用户消息使用右侧气泡，日期分隔使用小标签，消息时间显示到秒，输入区为居中的圆角组合框。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble`、`Trace` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。助手消息和流式草稿使用 Streamdown 渲染 GFM Markdown（按 shadcn AI Elements 的 `MessageResponse` 模式封装为 `front/src/components/ui/message-response.tsx`），用户消息保留纯文本；`index.css` 引入 `streamdown/styles.css`，并用相对自身位置的 `@source "../node_modules/streamdown/dist/*.js"` 扫描 Streamdown 生成的工具类。这些类若未编译，代码块的复制和下载按钮会继承 `pointer-events: none` 而无法点击。思考摘要和工具步骤使用 `Trace` 折叠展示，仅保留当前运行过程，刷新后以数据库消息为准；思考摘要、工具步骤和助手输出文本按事件到达顺序编入同一条运行时间线，体现思考、输出与命令执行的先后关系。
 
 ## 10. 安装、构建与启动
@@ -315,7 +311,7 @@ Docker 部署从已构建的前端产物打包，运行目录为 `/app`。容器
 | Windows 启动 | `codex_executable` 留空，约定位置的独立版可用。测试管理员登录后，创建 Agent 自动得到 `codex-app-server/agents/<agentID>` |
 | 对话 | 真实 App Server 连接配置的 Responses 服务，首条消息收到增量与终态，刷新可见历史，第二条消息恢复同一 thread。验证取消、超时、服务重启和缺失配置反馈；模型支持推理时展示思考摘要，工具步骤按状态展示 |
 | Agent 隔离 | 两个 Agent 目录和会话独立；同一会话任务按序，不同会话及不同 Agent 可并发。验证单 Agent 20 个、全局 100 个执行上限和 500 个排队容量。用两个用户验证跨用户 API 及越界文件访问被拒绝。单独验证实际 App Server 沙箱限制其他 Agent 路径的读取与写入 |
-| Agent 配置 | 创建和修改 Agent 时保存系统提示词与 Skill，Skill 写入该 Agent 的 `.codex/skills/minrag-agent/SKILL.md` 并在下一回合被 Codex 使用；清空 Skill 后文件被移除，其他 Agent 不受影响 |
+| Agent 配置 | 创建和修改 Agent 时保存名称、系统提示词与模型，工作目录按 Agent ID 生成；归档后不再出现在列表中，历史会话和文件仍保留 |
 | 数据目录 | 创建两个 Agent 时各自获得正确的工作目录。目录归属和规范化路径检查有效，越界路径及符号链接重定向均被拒绝 |
 | 知识库 | 验证创建、改名、归档、上传和下载，文件保存在本地数据目录。Office 文件生成 Markdown。验证上传大小限制、转换失败、越权下载与文本注入上限。知识库关联后在 Agent 的 `.minrag/knowledge/` 生成目录链接和 `INDEX.md`，Codex 能读取链接中的文件；改名、归档、解绑后链接同步更新或移除。链接不可用时回退到文本注入。重复和并发关联只保留一行 |
 | 兼容 API | 用应用 API Key 请求模型列表和含历史的非流式及 SSE 聊天。无效 key、非法字段和越权 Agent 被拒绝 |

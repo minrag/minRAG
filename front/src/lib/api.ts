@@ -41,7 +41,6 @@ export type Agent = {
   id: string
   name: string
   instructions: string
-  skill: string
   model_id: string
   status: number
 }
@@ -161,12 +160,12 @@ export const api = {
   agents() {
     return request<Agent[]>("GET", "agents")
   },
-  createAgent(body: { name: string; instructions: string; skill?: string; model_id: string }) {
+  createAgent(body: { name: string; instructions: string; model_id: string }) {
     return request<Agent>("POST", "agents", body)
   },
   updateAgent(
     id: string,
-    body: { name?: string; instructions?: string; skill?: string; model_id?: string },
+    body: { name?: string; instructions?: string; model_id?: string },
   ) {
     return request<void>("PATCH", `agents/${id}`, body)
   },

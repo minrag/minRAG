@@ -184,7 +184,6 @@ func agentResponse(agent Agent) map[string]interface{} {
 		"id":           agent.Id,
 		"name":         agent.Name,
 		"instructions": agent.Instructions,
-		"skill":        agent.Skill,
 		"model_id":     agent.ModelId,
 		"status":       agent.Status,
 	}
@@ -196,7 +195,6 @@ func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
 	var body struct {
 		Name         string `json:"name"`
 		Instructions string `json:"instructions"`
-		Skill        string `json:"skill"`
 		ModelID      string `json:"model_id"`
 	}
 	if err := c.BindJSON(&body); err != nil {
@@ -208,11 +206,6 @@ func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
 		retError(c, http.StatusBadRequest, "name cannot be empty")
 		return
 	}
-	skill, err := normalizeAgentSkill(body.Skill)
-	if err != nil {
-		retError(c, http.StatusBadRequest, err.Error())
-		return
-	}
 	if body.ModelID != "" {
 		model, err := findModelById(ctx, body.ModelID)
 		if err != nil || model.Status != 1 {
@@ -221,16 +214,9 @@ func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
 		}
 	}
 	agentId := generateStringID()
-	agentDir, err := createAgentDirectory(agentId)
-	if err != nil {
+	if _, err := createAgentDirectory(agentId); err != nil {
 		FuncLogError(ctx, err)
 		retError(c, http.StatusInternalServerError, "create agent directory failed")
-		return
-	}
-	if err := writeAgentSkillFile(agentDir, skill); err != nil {
-		removeAgentDirectory(agentId)
-		FuncLogError(ctx, err)
-		retError(c, http.StatusInternalServerError, "write agent skill failed")
 		return
 	}
 	agent := Agent{
@@ -238,7 +224,6 @@ func funcCreateAgent(ctx context.Context, c *app.RequestContext) {
 		OwnerUserId:  userId,
 		Name:         name,
 		Instructions: body.Instructions,
-		Skill:        skill,
 		RootPath:     agentRootRelativePath(agentId),
 		ModelId:      body.ModelID,
 		Status:       1,
@@ -263,16 +248,14 @@ func funcUpdateAgent(ctx context.Context, c *app.RequestContext) {
 	var body struct {
 		Name         *string `json:"name"`
 		Instructions *string `json:"instructions"`
-		Skill        *string `json:"skill"`
 		ModelID      *string `json:"model_id"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		retError(c, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	clauses := make([]string, 0, 4)
-	args := make([]interface{}, 0, 6)
-	var updatedSkill *string
+	clauses := make([]string, 0, 3)
+	args := make([]interface{}, 0, 5)
 	if body.Name != nil {
 		name := strings.TrimSpace(*body.Name)
 		if name == "" {
@@ -285,16 +268,6 @@ func funcUpdateAgent(ctx context.Context, c *app.RequestContext) {
 	if body.Instructions != nil {
 		clauses = append(clauses, "instructions=?")
 		args = append(args, *body.Instructions)
-	}
-	if body.Skill != nil {
-		skill, err := normalizeAgentSkill(*body.Skill)
-		if err != nil {
-			retError(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		clauses = append(clauses, "skill=?")
-		args = append(args, skill)
-		updatedSkill = &skill
 	}
 	if body.ModelID != nil {
 		if *body.ModelID != "" {
@@ -317,14 +290,6 @@ func funcUpdateAgent(ctx context.Context, c *app.RequestContext) {
 	if _, err := execUpdate(ctx, finder); err != nil {
 		retError(c, http.StatusInternalServerError, "update agent failed")
 		return
-	}
-	if updatedSkill != nil {
-		agent.Skill = *updatedSkill
-		if err := syncAgentSkillFile(agent); err != nil {
-			FuncLogError(ctx, err)
-			retError(c, http.StatusInternalServerError, "update agent skill failed")
-			return
-		}
 	}
 	retNoContent(c)
 }

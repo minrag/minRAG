@@ -41,7 +41,7 @@ VALUES ('default-setting', ':738', 7200, 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS', '/'
 ON CONFLICT (id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS agents (
  id TEXT NOT NULL PRIMARY KEY, owner_user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
- instructions TEXT NOT NULL DEFAULT '', skill TEXT NOT NULL DEFAULT '', root_path TEXT NOT NULL UNIQUE,
+ instructions TEXT NOT NULL DEFAULT '', root_path TEXT NOT NULL UNIQUE,
  model_id TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
  UNIQUE (id, owner_user_id)
 );

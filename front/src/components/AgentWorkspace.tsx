@@ -151,7 +151,6 @@ export function AgentWorkspace({
   const [linkSelection, setLinkSelection] = useState<string[]>([])
   const [settingsName, setSettingsName] = useState(agent.name)
   const [settingsInstructions, setSettingsInstructions] = useState(agent.instructions)
-  const [settingsSkill, setSettingsSkill] = useState(agent.skill)
   const [settingsModel, setSettingsModel] = useState(agent.model_id || "default")
   const [saving, setSaving] = useState(false)
   const revealTimersRef = useRef<Record<string, number>>({})
@@ -566,14 +565,12 @@ export function AgentWorkspace({
       await api.updateAgent(currentAgent.id, {
         name: settingsName.trim(),
         instructions: settingsInstructions,
-        skill: settingsSkill,
         model_id: settingsModel === "default" ? "" : settingsModel,
       })
       const updated: Agent = {
         ...currentAgent,
         name: settingsName.trim(),
         instructions: settingsInstructions,
-        skill: settingsSkill,
         model_id: settingsModel === "default" ? "" : settingsModel,
       }
       setCurrentAgent(updated)
@@ -1198,16 +1195,6 @@ export function AgentWorkspace({
                   id="ws-instructions"
                   value={settingsInstructions}
                   onChange={(event) => setSettingsInstructions(event.target.value)}
-                  rows={5}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="ws-skill">系统 Skill（SKILL.md）</FieldLabel>
-                <Textarea
-                  id="ws-skill"
-                  value={settingsSkill}
-                  onChange={(event) => setSettingsSkill(event.target.value)}
-                  placeholder="可选。保存为 Agent 工作目录下的 .codex/skills/minrag-agent/SKILL.md"
                   rows={5}
                 />
               </Field>

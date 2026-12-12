@@ -666,10 +666,6 @@ func executeRun(task *runTask) {
 		finishRunError(task, err.Error())
 		return
 	}
-	if err := writeAgentSkillFile(dir, agent.Skill); err != nil {
-		finishRunError(task, "agent skill is not available: "+err.Error())
-		return
-	}
 	imagePaths := make([]string, 0, len(task.attachments))
 	for _, attachment := range task.attachments {
 		if !attachment.Image {

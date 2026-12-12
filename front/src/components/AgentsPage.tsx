@@ -34,7 +34,6 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
   const [archiveTarget, setArchiveTarget] = useState<Agent | null>(null)
   const [name, setName] = useState("")
   const [instructions, setInstructions] = useState("")
-  const [skill, setSkill] = useState("")
   const [modelId, setModelId] = useState("default")
   const [saving, setSaving] = useState(false)
   const [query, setQuery] = useState("")
@@ -71,14 +70,12 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
       const agent = await api.createAgent({
         name: name.trim(),
         instructions,
-        skill,
         model_id: modelId === "default" ? "" : modelId,
       })
       toast.success("智能体已创建")
       setCreateOpen(false)
       setName("")
       setInstructions("")
-      setSkill("")
       setModelId("default")
       await refresh()
       onOpenAgent(agent)
@@ -116,7 +113,7 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
       <PageHeader
         eyebrow="Agents"
         title="智能体"
-        description="每个智能体都是独立项目：拥有自己的工作目录、系统提示词、Skill 与会话。"
+        description="每个智能体都是独立项目：拥有自己的工作目录、系统提示词与会话。"
         icon={Bot}
         actions={
           <Button onClick={() => setCreateOpen(true)}>
@@ -243,16 +240,6 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
                   onChange={(event) => setInstructions(event.target.value)}
                   placeholder="描述智能体的角色和工作方式"
                   rows={4}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="agent-skill">系统 Skill（SKILL.md）</FieldLabel>
-                <Textarea
-                  id="agent-skill"
-                  value={skill}
-                  onChange={(event) => setSkill(event.target.value)}
-                  placeholder="可选。保存为 Agent 工作目录下的 .codex/skills/minrag-agent/SKILL.md"
-                  rows={5}
                 />
               </Field>
               <Field>

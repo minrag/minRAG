@@ -268,9 +268,6 @@ type Agent struct {
 	// Instructions 系统提示词
 	Instructions string `column:"instructions" json:"instructions"`
 
-	// Skill Agent 专属 SKILL.md 内容
-	Skill string `column:"skill" json:"skill"`
-
 	// RootPath 工作目录,相对于 minragdatadir
 	RootPath string `column:"root_path" json:"root_path"`
 

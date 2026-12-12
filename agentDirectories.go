@@ -46,7 +46,22 @@ func initAgentDirectories() error {
 	if err := os.MkdirAll(filepath.Join(codexAgentsAbsDir, "..", "codex-home"), 0o755); err != nil {
 		return err
 	}
+	removeLegacyAgentSkills()
 	return nil
+}
+
+// removeLegacyAgentSkills 清理旧版本写入的 Agent 系统 Skill 目录
+func removeLegacyAgentSkills() {
+	entries, err := os.ReadDir(codexAgentsAbsDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(codexAgentsAbsDir, entry.Name(), ".codex", "skills", "minrag-agent"))
+	}
 }
 
 // validateAgentID 校验 Agent ID 是否为单个安全路径段

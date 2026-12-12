@@ -233,7 +233,7 @@ export function OverviewPage({
                     <Bot />
                   </EmptyMedia>
                   <EmptyTitle>还没有智能体</EmptyTitle>
-                  <EmptyDescription>创建第一个项目，设置名称、系统提示词与 Skill。</EmptyDescription>
+                  <EmptyDescription>创建第一个项目，设置名称与系统提示词。</EmptyDescription>
                 </EmptyHeader>
                 <Button onClick={() => onNavigate("agents")}>
                   <Plus className="size-4" />
