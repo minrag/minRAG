@@ -64,6 +64,7 @@ export type KnowledgeFileMeta = {
 export type KnowledgeBase = {
   id: string
   name: string
+  description: string
   status: number
 }
 
@@ -226,11 +227,11 @@ export const api = {
   knowledgeBases() {
     return request<KnowledgeBase[]>("GET", "knowledge-bases")
   },
-  createKnowledgeBase(body: { name: string }) {
+  createKnowledgeBase(body: { name: string; description?: string }) {
     return request<KnowledgeBase>("POST", "knowledge-bases", body)
   },
-  updateKnowledgeBase(id: string, name: string) {
-    return request<void>("PATCH", `knowledge-bases/${id}`, { name })
+  updateKnowledgeBase(id: string, body: { name?: string; description?: string }) {
+    return request<void>("PATCH", `knowledge-bases/${id}`, body)
   },
   archiveKnowledgeBase(id: string) {
     return request<void>("DELETE", `knowledge-bases/${id}`)

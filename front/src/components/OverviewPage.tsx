@@ -24,15 +24,17 @@ function StatCard({
   hint,
   icon: Icon,
   tone,
+  onClick,
 }: {
   label: string
   value: number
   hint: string
   icon: typeof Bot
   tone: string
+  onClick?: () => void
 }) {
-  return (
-    <Card className="relative overflow-hidden">
+  const body = (
+    <>
       <CardHeader className="flex flex-row items-start justify-between gap-3 pb-1">
         <div>
           <CardDescription className="text-xs font-medium tracking-wide uppercase">{label}</CardDescription>
@@ -42,9 +44,29 @@ function StatCard({
           <Icon className="size-5" />
         </div>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">{hint}</p>
+        {onClick ? (
+          <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+        ) : null}
       </CardContent>
+    </>
+  )
+
+  if (!onClick) {
+    return <Card className="relative overflow-hidden">{body}</Card>
+  }
+
+  return (
+    <Card className="relative overflow-hidden transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
+      <button
+        type="button"
+        onClick={onClick}
+        className="block w-full cursor-pointer text-start outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        aria-label={`打开${label}`}
+      >
+        {body}
+      </button>
     </Card>
   )
 }
@@ -165,14 +187,30 @@ export function OverviewPage({
               </span>
             </div>
             <div className="mt-4 grid gap-3">
-              <div className="flex items-center justify-between rounded-lg bg-white/10 px-3 py-2.5">
+              <button
+                type="button"
+                onClick={() => onNavigate("agents")}
+                aria-label="进入智能体列表"
+                className="flex w-full cursor-pointer items-center justify-between rounded-lg bg-white/10 px-3 py-2.5 transition-colors hover:bg-white/20"
+              >
                 <span className="text-sm text-white/80">智能体</span>
-                <span className="text-lg font-semibold tabular-nums">{agents.length}</span>
-              </div>
-              <div className="flex items-center justify-between rounded-lg bg-white/10 px-3 py-2.5">
+                <span className="flex items-center gap-2 text-lg font-semibold tabular-nums">
+                  {agents.length}
+                  <ArrowRight className="size-3.5 text-white/60" aria-hidden="true" />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate("knowledge")}
+                aria-label="进入知识库列表"
+                className="flex w-full cursor-pointer items-center justify-between rounded-lg bg-white/10 px-3 py-2.5 transition-colors hover:bg-white/20"
+              >
                 <span className="text-sm text-white/80">知识库</span>
-                <span className="text-lg font-semibold tabular-nums">{knowledgeBases.length}</span>
-              </div>
+                <span className="flex items-center gap-2 text-lg font-semibold tabular-nums">
+                  {knowledgeBases.length}
+                  <ArrowRight className="size-3.5 text-white/60" aria-hidden="true" />
+                </span>
+              </button>
               <div className="flex items-center justify-between rounded-lg bg-white/10 px-3 py-2.5">
                 <span className="text-sm text-white/80">可用模型</span>
                 <span className="text-lg font-semibold tabular-nums">{models.length}</span>
@@ -189,6 +227,7 @@ export function OverviewPage({
           hint="独立项目与工作目录"
           icon={Bot}
           tone="bg-primary/10 text-primary"
+          onClick={() => onNavigate("agents")}
         />
         <StatCard
           label="知识库"
@@ -196,6 +235,7 @@ export function OverviewPage({
           hint="本地文件与转换结果"
           icon={Library}
           tone="bg-emerald-500/10 text-emerald-700"
+          onClick={() => onNavigate("knowledge")}
         />
         <StatCard
           label="可用模型"
@@ -210,6 +250,7 @@ export function OverviewPage({
           hint="OpenAI 兼容接口"
           icon={KeyRound}
           tone="bg-sky-500/10 text-sky-700"
+          onClick={() => onNavigate("api-keys")}
         />
       </div>
 

@@ -398,6 +398,9 @@ type KnowledgeBase struct {
 	// Name 名称
 	Name string `column:"name" json:"name"`
 
+	// Description 简介说明
+	Description string `column:"description" json:"description"`
+
 	// RootPath 文件目录,相对于 minragdatadir
 	RootPath string `column:"root_path" json:"root_path"`
 

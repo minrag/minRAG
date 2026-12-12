@@ -148,7 +148,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `models` | 第 3.4 节字段，`id` 主键，`name` 唯一 |
 | `settings` | 字符串主键 `id = 'default-setting'`，第 3.3 节字段，全局单行 |
 | `agents` | `id` 主键，`owner_user_id` 引用用户，`name`、`instructions`、`root_path` 唯一、`model_id`、`status`，另有 `UNIQUE(id, owner_user_id)` |
-| `knowledge_bases` | `id` 主键，`owner_user_id` 引用用户，`name`、唯一 `root_path`、`status`、`files`，另有 `UNIQUE(id, owner_user_id)` |
+| `knowledge_bases` | `id` 主键，`owner_user_id` 引用用户，`name`、`description`（简介说明）、唯一 `root_path`、`status`、`files`，另有 `UNIQUE(id, owner_user_id)` |
 | `agent_knowledge_bases` | `agent_id`、`knowledge_base_id` 组成主键，另有 `owner_user_id`、`created_at`。两组复合外键分别引用 Agent 和知识库的 ID 与所有者 |
 | `conversations` | `id` 主键，`agent_id`、`user_id` 共同引用 Agent 和所有者，另有 `title`、`app_server_thread_id`、`status`、`UNIQUE(id, agent_id)` |
 | `messages` | `id` 主键，`conversation_id` 引用会话，`app_server_item_id`、`role`、`content`、`created_at` |
@@ -182,7 +182,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `GET /models` | 返回激活的模型预设。展示字段为 `id`、`name`、`model`（映射 `model_name`）、`reasoning_effort`、`service_tier`、`status` |
 | `GET /agents`、`POST /agents`、`PATCH /agents/{id}`、`DELETE /agents/{id}` | 列表、创建、修改、归档。输入 `name`、`instructions`、`model_id`。默认模型由空引用表示 |
 | `POST /agents/{id}/attachments` 与 `DELETE /agents/{id}/attachments/{attachment}` | 上传或删除对话附件。上传使用 `multipart/form-data` 的 `file` 字段，单文件最多 10 MiB，返回 `id`、`name`、`path`、`media_type`、`size`、`image` |
-| `GET /knowledge-bases`、`POST /knowledge-bases`、`PATCH /knowledge-bases/{id}`、`DELETE /knowledge-bases/{id}` | 列表、创建、改名、归档。创建输入只有 `name` |
+| `GET /knowledge-bases`、`POST /knowledge-bases`、`PATCH /knowledge-bases/{id}`、`DELETE /knowledge-bases/{id}` | 列表、创建、编辑、归档。创建输入为 `name` 和可选的 `description`；编辑可提交 `name`、`description` |
 | `GET /knowledge-bases/{id}/files` 与 `POST /knowledge-bases/{id}/files` | 文件元数据列表。上传使用 `multipart/form-data` 的 `file` 字段 |
 | `GET /knowledge-bases/{id}/files/{file}` 与 `DELETE /knowledge-bases/{id}/files/{file}` | 按文件 ID 下载原件或删除 |
 | `GET /agents/{id}/knowledge-bases` | 返回已关联到 Agent 的知识库 `id`、`name` |
@@ -284,7 +284,7 @@ npx shadcn@latest add message bubble message-scroller attachment checkbox trace 
 
 - **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色、卡片与弹层、侧栏均使用 `#ffffff`，主文字使用深石板色（`oklch(0.129 0.042 264.695)`），边框使用浅灰（`oklch(0.929 0.013 255.508)`），操作强调色使用深石板色（`oklch(0.208 0.042 265.755)`），与 shadcn-admin 的中性 slate 配色一致。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。
 - 按钮、表单、输入、弹窗、下拉、标签页、卡片、提示、确认及空状态均复用 shadcn/ui。业务布局组合这些组件。移动端用 Sheet 导航和单列布局，桌面用侧栏和内容区。可见控件应有明确用途，统一提供载入、空列表、错误和禁用反馈。
-- 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。智能体列表支持创建、设置和归档，点击卡片上半部分可直接进入工作区；创建与设置使用相同字段：名称、系统提示词、模型和知识库关联。知识库关联使用可搜索的下拉多选，已选项以标签展示，适配知识库较多的情况。Agent 工作区为对话界面，包含会话列表、对话区和输入区；对话区右上角提供当前会话的重命名与删除操作，删除会话前需要二次确认。知识库支持创建、改名、归档、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
+- 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。智能体列表支持创建、设置和归档，点击卡片上半部分可直接进入工作区；创建与设置使用相同字段：名称、系统提示词、模型和知识库关联。知识库关联使用可搜索的下拉多选，已选项以标签展示，适配知识库较多的情况。Agent 工作区为对话界面，包含会话列表、对话区和输入区；对话区右上角提供当前会话的重命名与删除操作，删除会话前需要二次确认。知识库支持创建、编辑名称与简介说明、归档、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
 - 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。输入区提供附件和图片按钮、待发送附件预览与移除、拖入或粘贴图片，附件随回合提交。不同会话可同时发送，每个会话独立维护流式草稿、思考摘要、工具步骤与取消状态；同一会话的回合仍按顺序执行。刷新后读取数据库消息。消息按每页 20 条加载，滚动到顶部或点击“加载更早的消息”时使用游标异步加载更早历史并保持滚动位置。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区参照主流大模型聊天界面：内容居中并限制宽度，助手消息带头像且以无气泡正文展示，用户消息使用右侧气泡，日期分隔使用小标签，消息时间显示到秒，输入区为居中的圆角组合框。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble`、`Trace` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。助手消息和流式草稿使用 Streamdown 渲染 GFM Markdown（按 shadcn AI Elements 的 `MessageResponse` 模式封装为 `front/src/components/ui/message-response.tsx`），用户消息保留纯文本；`index.css` 引入 `streamdown/styles.css`，并用相对自身位置的 `@source "../node_modules/streamdown/dist/*.js"` 扫描 Streamdown 生成的工具类。这些类若未编译，代码块的复制和下载按钮会继承 `pointer-events: none` 而无法点击。思考摘要和工具步骤使用 `Trace` 折叠展示，仅保留当前运行过程，刷新后以数据库消息为准；思考摘要、工具步骤和助手输出文本按事件到达顺序编入同一条运行时间线，体现思考、输出与命令执行的先后关系。
 
 ## 10. 安装、构建与启动

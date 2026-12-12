@@ -332,9 +332,10 @@ func funcListKnowledgeBases(ctx context.Context, c *app.RequestContext) {
 // knowledgeBaseResponse 知识库对外结构
 func knowledgeBaseResponse(kb KnowledgeBase) map[string]interface{} {
 	return map[string]interface{}{
-		"id":     kb.Id,
-		"name":   kb.Name,
-		"status": kb.Status,
+		"id":          kb.Id,
+		"name":        kb.Name,
+		"description": kb.Description,
+		"status":      kb.Status,
 	}
 }
 
@@ -342,7 +343,8 @@ func knowledgeBaseResponse(kb KnowledgeBase) map[string]interface{} {
 func funcCreateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 	userId := currentUserId(c)
 	var body struct {
-		Name string `json:"name"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		retError(c, http.StatusBadRequest, "invalid request body")
@@ -364,6 +366,7 @@ func funcCreateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 		Id:          kbId,
 		OwnerUserId: userId,
 		Name:        name,
+		Description: strings.TrimSpace(body.Description),
 		RootPath:    knowledgeBaseRootRelativePath(userId, kbId),
 		Status:      1,
 		Files:       KnowledgeFiles{},
@@ -377,27 +380,45 @@ func funcCreateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 	retJson(c, http.StatusCreated, knowledgeBaseResponse(kb))
 }
 
-// funcUpdateKnowledgeBase 修改知识库名称
+// funcUpdateKnowledgeBase 修改知识库名称和简介说明
 func funcUpdateKnowledgeBase(ctx context.Context, c *app.RequestContext) {
 	var body struct {
-		Name string `json:"name"`
+		Name        *string `json:"name"`
+		Description *string `json:"description"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		retError(c, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	name := strings.TrimSpace(body.Name)
-	if name == "" {
-		retError(c, http.StatusBadRequest, "name cannot be empty")
+	clauses := make([]string, 0, 2)
+	args := make([]interface{}, 0, 4)
+	if body.Name != nil {
+		name := strings.TrimSpace(*body.Name)
+		if name == "" {
+			retError(c, http.StatusBadRequest, "name cannot be empty")
+			return
+		}
+		clauses = append(clauses, "name=?")
+		args = append(args, name)
+	}
+	if body.Description != nil {
+		clauses = append(clauses, "description=?")
+		args = append(args, strings.TrimSpace(*body.Description))
+	}
+	if len(clauses) == 0 {
+		retNoContent(c)
 		return
 	}
+	args = append(args, c.Param("id"), currentUserId(c))
 	finder := zorm.NewUpdateFinder(tableKnowledgeBasesName).Append(
-		"name=? WHERE id=? AND owner_user_id=?", name, c.Param("id"), currentUserId(c))
+		strings.Join(clauses, ",")+" WHERE id=? AND owner_user_id=?", args...)
 	if _, err := execUpdate(ctx, finder); err != nil {
 		retError(c, http.StatusInternalServerError, "update knowledge base failed")
 		return
 	}
-	syncAgentsBoundToKnowledgeBase(ctx, c.Param("id"), currentUserId(c))
+	if body.Name != nil {
+		syncAgentsBoundToKnowledgeBase(ctx, c.Param("id"), currentUserId(c))
+	}
 	retNoContent(c)
 }
 

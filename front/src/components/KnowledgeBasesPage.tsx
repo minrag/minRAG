@@ -23,6 +23,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
+import { Textarea } from "@/components/ui/textarea"
 import { api, type KnowledgeBase, type KnowledgeFileMeta } from "@/lib/api"
 
 export function KnowledgeBasesPage() {
@@ -33,7 +34,9 @@ export function KnowledgeBasesPage() {
   const [archiveTarget, setArchiveTarget] = useState<KnowledgeBase | null>(null)
   const [filesTarget, setFilesTarget] = useState<KnowledgeBase | null>(null)
   const [name, setName] = useState("")
+  const [description, setDescription] = useState("")
   const [renameName, setRenameName] = useState("")
+  const [renameDescription, setRenameDescription] = useState("")
   const [saving, setSaving] = useState(false)
   const [query, setQuery] = useState("")
 
@@ -65,10 +68,11 @@ export function KnowledgeBasesPage() {
     if (!name.trim()) return
     setSaving(true)
     try {
-      await api.createKnowledgeBase({ name: name.trim() })
+      await api.createKnowledgeBase({ name: name.trim(), description: description.trim() })
       toast.success("知识库已创建")
       setCreateOpen(false)
       setName("")
+      setDescription("")
       await refresh()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "创建失败")
@@ -81,12 +85,15 @@ export function KnowledgeBasesPage() {
     event.preventDefault()
     if (!renameTarget || !renameName.trim()) return
     try {
-      await api.updateKnowledgeBase(renameTarget.id, renameName.trim())
-      toast.success("已重命名")
+      await api.updateKnowledgeBase(renameTarget.id, {
+        name: renameName.trim(),
+        description: renameDescription.trim(),
+      })
+      toast.success("已保存")
       setRenameTarget(null)
       await refresh()
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "重命名失败")
+      toast.error(error instanceof Error ? error.message : "保存失败")
     }
   }
 
@@ -104,7 +111,11 @@ export function KnowledgeBasesPage() {
 
   const keyword = query.trim().toLowerCase()
   const filteredKnowledgeBases = keyword
-    ? knowledgeBases.filter((kb) => kb.name.toLowerCase().includes(keyword))
+    ? knowledgeBases.filter(
+        (kb) =>
+          kb.name.toLowerCase().includes(keyword) ||
+          kb.description.toLowerCase().includes(keyword),
+      )
     : knowledgeBases
 
   return (
@@ -179,7 +190,11 @@ export function KnowledgeBasesPage() {
                   </div>
                   <div className="min-w-0">
                     <CardTitle className="truncate text-base">{kb.name}</CardTitle>
-                    <CardDescription className="mt-1">本地文件与 Office 转换结果</CardDescription>
+                    {kb.description ? (
+                      <CardDescription className="mt-1 line-clamp-2">
+                        {kb.description}
+                      </CardDescription>
+                    ) : null}
                   </div>
                 </div>
                 <DropdownMenu>
@@ -194,9 +209,10 @@ export function KnowledgeBasesPage() {
                       onClick={() => {
                         setRenameTarget(kb)
                         setRenameName(kb.name)
+                        setRenameDescription(kb.description)
                       }}
                     >
-                      重命名
+                      编辑
                     </DropdownMenuItem>
                     <DropdownMenuItem variant="destructive" onClick={() => setArchiveTarget(kb)}>
                       <Trash2 className="size-4" />
@@ -236,6 +252,16 @@ export function KnowledgeBasesPage() {
                   required
                 />
               </Field>
+              <Field>
+                <FieldLabel htmlFor="kb-description">简介说明</FieldLabel>
+                <Textarea
+                  id="kb-description"
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  placeholder="简要说明知识库收录的资料范围和用途"
+                  rows={3}
+                />
+              </Field>
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
@@ -254,9 +280,10 @@ export function KnowledgeBasesPage() {
         <DialogContent>
           <form onSubmit={renameKnowledgeBase}>
             <DialogHeader>
-              <DialogTitle>重命名知识库</DialogTitle>
+              <DialogTitle>编辑知识库</DialogTitle>
+              <DialogDescription>修改知识库名称和简介说明。</DialogDescription>
             </DialogHeader>
-            <div className="py-4">
+            <FieldGroup className="py-4">
               <Field>
                 <FieldLabel htmlFor="kb-rename">名称</FieldLabel>
                 <Input
@@ -266,7 +293,17 @@ export function KnowledgeBasesPage() {
                   required
                 />
               </Field>
-            </div>
+              <Field>
+                <FieldLabel htmlFor="kb-rename-description">简介说明</FieldLabel>
+                <Textarea
+                  id="kb-rename-description"
+                  value={renameDescription}
+                  onChange={(event) => setRenameDescription(event.target.value)}
+                  placeholder="简要说明知识库收录的资料范围和用途"
+                  rows={3}
+                />
+              </Field>
+            </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setRenameTarget(null)}>
                 取消

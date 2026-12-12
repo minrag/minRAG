@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS agents (
 );
 CREATE TABLE IF NOT EXISTS knowledge_bases (
  id TEXT NOT NULL PRIMARY KEY, owner_user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
- root_path TEXT NOT NULL UNIQUE, status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
+ description TEXT NOT NULL DEFAULT '', root_path TEXT NOT NULL UNIQUE, status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
  files JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(files) = 'array'),
  UNIQUE (id, owner_user_id)
 );
