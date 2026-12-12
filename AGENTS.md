@@ -16,8 +16,8 @@
 | --- | --- |
 | Go | `go.mod` 使用 `go 1.27`，构建基线 `1.27.4`。SQLite 构建启用 CGO 并安装 C 编译器 |
 | Go 直接依赖 | `gitee.com/chunanyong/zorm v1.8.7`、`github.com/cloudwego/hertz v0.10.6`、`github.com/mattn/go-sqlite3 v1.14.53`、`github.com/lib/pq v1.12.3`、`github.com/golang-jwt/jwt/v5 v5.3.0`、`golang.org/x/crypto v0.60.0`、`gopkg.in/yaml.v3 v3.0.1` |
-| 前端工具链 | Node.js `22.22.0`、npm `10.9.4`。锁文件版本为 React 与 React DOM `19.3.1`、TypeScript `6.0.3`、Vite `8.4.2`、React Vite 插件 `6.3.1`、Tailwind CSS 与其 Vite 插件 `4.3.5`、shadcn `4.24.1` |
-| Codex App Server | Windows x86_64 独立版 `0.175.0`。其他环境使用对应平台的构建 |
+| 前端工具链 | Node.js `22.22.0`、npm `10.9.4`。锁文件版本为 React 与 React DOM `19.3.1`、TypeScript `6.0.3`、Vite `8.4.2`、React Vite 插件 `6.3.1`、Tailwind CSS 与其 Vite 插件 `4.3.5`、shadcn `4.24.1`、AI Elements 运行时 `@shadcn/react` `0.3.1` 与 `cn` `0.5.2` |
+| Codex App Server | Windows x86_64 独立版 。其他环境使用对应平台的构建 |
 | MarkItDown | Office 转换可选依赖。Docker 使用 Python 3.12 和 minRAG MarkItDown 仓库提交 `c57a934fb7cd9852afa04cadd9d4180f68738756` |
 
 版本以本表、`go.sum` 和 `front/package-lock.json` 为准。固定 shadcn CLI 版本生成组件源码，生成后与锁文件一起保存。 [shadcn 的 Vite 安装指南](https://ui.shadcn.com/docs/installation/vite) [Codex App Server 协议指南](https://learn.chatgpt.com/docs/app-server)
@@ -33,7 +33,7 @@ minrag/
 ├── minragEntity.go                数据库实体和 JSON 文件元数据
 ├── auth.go / password.go          登录、JWT、API Key、Argon2id
 ├── routes.go / response.go        管理接口与响应类型
-├── codex.go / runtimeSettings.go  App Server 适配和运行参数解析
+├── codex.go / responsesProxy.go / runtimeSettings.go  App Server 适配、兼容代理和运行参数解析
 ├── runs.go / runRoutes.go         队列、运行状态、持久对话和 SSE
 ├── agentDirectories.go            Agent 工作目录管理与路径校验
 ├── knowledgeFiles.go              知识库文件操作和 Office 转换
@@ -95,14 +95,14 @@ database:
 
 ### 3.2 初始化和更新职责
 
-- `minragdatadir/minrag.sql` 初始化 SQLite，`minragdatadir/minrag.pgsql.sql` 初始化 PostgreSQL。两套 SQL 创建第 4 节的表、约束与索引，插入默认管理员、默认模型和 `settings.id = '1'`。种子使用 `ON CONFLICT DO NOTHING`，重复执行保留已有配置、模型和管理员密码。
+- `minragdatadir/minrag.sql` 初始化 SQLite，`minragdatadir/minrag.pgsql.sql` 初始化 PostgreSQL。两套 SQL 创建第 4 节的表、约束与索引，插入默认管理员、默认模型和 `settings.id = 'default-setting'`。种子使用 `ON CONFLICT DO NOTHING`，重复执行保留已有配置、模型和管理员密码。
 - 初始管理员为 `users.id = 'admin'`、`admin@admin.com`、`system_role = 'admin'`、`status = 1`，密码 `minRAG-Test-Admin!`。SQL 写入该密码的 Argon2id PHC 哈希，参数为 `m=65536,t=3,p=2`、32 字节结果和随机盐。部署时设置 `users.password_hash` 与 `settings.jwt_secret`。
-- 先执行目标数据库对应的初始化 SQL，再启动 Go 服务。启动时连接数据库、验证所需表和字段，并读取 `settings.id = '1'`。缺少结构或基础记录时返回初始化错误。
-- 日常部署调整使用 `UPDATE settings … WHERE id = '1'`。调整模型连接使用 `UPDATE models … WHERE id = 'default'`，也可添加其他有独立字符串 ID 的模型预设。避免把实际 provider 密钥写入可提交的初始化脚本。
+- 先执行目标数据库对应的初始化 SQL，再启动 Go 服务。启动时连接数据库、验证所需表和字段，并读取 `settings.id = 'default-setting'`。缺少结构或基础记录时返回初始化错误。
+- 日常部署调整使用 `UPDATE settings … WHERE id = 'default-setting'`。调整模型连接使用 `UPDATE models … WHERE id = 'default-model'`，也可添加其他有独立字符串 ID 的模型预设。避免把实际 provider 密钥写入可提交的初始化脚本。
 
 ### 3.3 全局设置
 
-数据库的全部主键均为字符串类型，包括全局设置主键 `settings.id = '1'` 和多对多关联的复合字符串主键。表中配置项使用对应的数据库列名表示，管理接口使用 Bearer JWT。
+数据库的全部主键均为字符串类型，包括全局设置主键 `settings.id = 'default-setting'` 和多对多关联的复合字符串主键。表中配置项使用对应的数据库列名表示，管理接口使用 Bearer JWT。
 
 | 配置名 | 数据库列 | 初始化值 | 生效方式 |
 | --- | --- | --- | --- |
@@ -118,7 +118,7 @@ database:
 | Office 转换程序 | `markitdown` | 空字符串 | 重启后生效，填命令或可执行文件路径 |
 | App Server 版本 | `app_server_version` | 空字符串 | 记录部署版本 |
 | Codex 数据目录 | `codex_home` | `minragdatadir/codex-app-server/codex-home` | 新回合读取 |
-| 全局默认模型 | `default_model_id` | `default` | 新回合读取 |
+| 全局默认模型 | `default_model_id` | `default-model` | 新回合读取 |
 | 审批策略 | `approval_policy` | `never` | 基线由后端固定为 `never` |
 | 沙箱策略 | `sandbox_policy` | `read-only` | 基线由后端固定为 `read-only` |
 | Provider 配置引用 | `provider_config_ref` | 空字符串 | 存储预留字段，运行连接参数来自 `models` |
@@ -129,7 +129,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 
 | `models` 列 | 初始记录 |
 | --- | --- |
-| `id` | `default` |
+| `id` | `default-model` |
 | `name` | 全局默认模型 |
 | `model_name` | `DeepSeek-V4.1-Flash-1017` |
 | `base_url` | `https://api.moark.com/v1` |
@@ -146,7 +146,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `users` | `id` 主键，`email` 唯一，`password_hash`、`system_role`、`status`、`created_at`。角色为 `admin` 或 `user` |
 | `api_keys` | `id` 主键，`user_id` 引用用户，`key_hash` 唯一，`name`、`last_used_at`、`expires_at`、`revoked_at`、`created_at` |
 | `models` | 第 3.4 节字段，`id` 主键，`name` 唯一 |
-| `settings` | 字符串主键 `id = '1'`，第 3.3 节字段，全局单行 |
+| `settings` | 字符串主键 `id = 'default-setting'`，第 3.3 节字段，全局单行 |
 | `agents` | `id` 主键，`owner_user_id` 引用用户，`name`、`instructions`、`root_path` 唯一、`model_profile_id`、`status`，另有 `UNIQUE(id, owner_user_id)` |
 | `knowledge_bases` | `id` 主键，`owner_user_id` 引用用户，`name`、唯一 `root_path`、`status`、`type`、`agent_id`、`conversation_id`、`files`，另有 `UNIQUE(id, owner_user_id)` |
 | `agent_knowledge_bases` | `agent_id`、`knowledge_base_id` 组成主键，另有 `owner_user_id`、`created_at`。两组复合外键分别引用 Agent 和知识库的 ID 与所有者 |
@@ -154,7 +154,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `messages` | `id` 主键，`conversation_id` 引用会话，`app_server_item_id`、`role`、`content`、`created_at` |
 | `agent_runs` | `id` 主键，`agent_id` 引用 Agent，另有 `conversation_id`、`api_request_id`、`app_server_thread_id`、`app_server_turn_id`、`model_profile_id`、`status`、`created_at`、`started_at`、`finished_at`、`error_summary` |
 
-- 所有列为 `NOT NULL`。全部单列主键及复合主键列使用字符串类型。全局设置的固定主键值为 `'1'`。可选字符串和可空业务引用采用空字符串默认值，非空业务引用在服务层验证。业务资源 `status` 约束为 `0/1`，分别表示禁用或活跃。Agent、知识库归档更新为 `0`。任务记录 `1` 表示待执行或执行中，`0` 表示已结束，具体状态由运行数据区分。
+- 所有列为 `NOT NULL`。全部单列主键及复合主键列使用字符串类型。全局设置的固定主键值为 `'default-setting'`。可选字符串和可空业务引用采用空字符串默认值，非空业务引用在服务层验证。业务资源 `status` 约束为 `0/1`，分别表示禁用或活跃。Agent、知识库归档更新为 `0`。任务记录 `1` 表示待执行或执行中，`0` 表示已结束，具体状态由运行数据区分。
 - 知识库类型 `shared` 的两个关联字段均为空，`agent` 仅填写 `agent_id`，`conversation` 同时填写两个关联字段。`files` 默认是空 JSON 数组，用 SQLite TEXT 或 PostgreSQL JSONB，验证根节点为数组。Go 文件集合实现 `driver.Valuer` 和 `sql.Scanner`。
 - 索引覆盖 Agent 与知识库的 `(owner_user_id, status)`、消息的 `(conversation_id, created_at, id)`、任务的 `(agent_id, status, created_at, id)`。会话 thread ID 与任务 API request ID 分别对非空值建立部分唯一索引。
 - SQLite 将时间保存为文本。PostgreSQL 必填业务时间使用 `TIMESTAMP WITHOUT TIME ZONE`，可选时间用文本表示空值或格式化时间。应用使用部署本地时区，国内部署统一设为 `Asia/Shanghai`。消息和任务时间可保留微秒。对外 OpenAI 响应的 `created` 使用 Unix 秒。
@@ -223,6 +223,8 @@ base_url = "BASE_URL"
 wire_api = "responses"
 ```
 
+模型服务的 Responses 流事件若缺少标准字段（例如 `response.output_item.added.item.content`），minRAG 会在回环地址启动一次性兼容代理，补齐字段后再交给 App Server，避免增量事件被丢弃。代理只监听 `127.0.0.1`，不记录请求体和凭据。
+
 ### 6.2 全局 CODEX_HOME 与 Agent 目录
 
 `minragdatadir/codex-app-server/codex-home` 是**全局目录**。同一部署的 Agent 使用该目录下的运行数据和会话历史，每个 Agent 使用各自的工作目录、应用会话和 thread。`CODEX_HOME` 的全局配置变更可影响所有 Agent。会话归属由 minRAG 按当前资源校验，文件访问边界还取决于实际的 App Server 沙箱和操作系统权限。共享 `CODEX_HOME` 和按 Agent 设置 `cwd` 本身只定义存储与工作位置。
@@ -247,7 +249,7 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 ## 8. HTTP 启动顺序
 
 1. 解析数据库配置路径，准备 `minragdatadir` 并连接已初始化的库。
-2. 读取 `settings.id = '1'`，检查 JWT 密钥长度与 Codex 可执行路径，并将未结束任务标记为中断。
+2. 读取 `settings.id = 'default-setting'`，检查 JWT 密钥长度与 Codex 可执行路径，并将未结束任务标记为中断。
 3. 使用 `server_port`、`base_path`、`max_request_body_size` 与固定 Keep-Alive 初始化 Hertz，注册业务路由及只读静态资源路由。
 4. `GET /` 与 `HEAD /` 提供 `minragdatadir/front/index.html`，HTML 使用 `Cache-Control: no-cache`。`assets/:file` 只提供构建目录中合法的静态文件，哈希资源可长时缓存。构建产物缺失时首页返回 `503`，模型或 App Server 配置缺失时由对应任务入口明确反馈。
 5. 资产、接口与部署子路径同源。默认访问 `http://localhost:738/`，自定义 `base_path` 使用对应的带尾斜杠入口。诊断工作区“无法启动对话”时先检查 turn 接口 HTTP 状态、后端 `message`、可执行文件路径、Agent 工作目录、模型启用状态和 Responses 服务配置。
@@ -263,18 +265,20 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 
 ```powershell
 npx shadcn@4.24.1 add alert avatar badge button card dialog dropdown-menu empty field input input-group item label scroll-area select separator sheet sonner tabs textarea tooltip
+npx shadcn@4.24.1 add message bubble message-scroller attachment checkbox
 ```
 
 - `vite.config.ts` 使用 `base: "./"`，`build.outDir` 指向 `../minragdatadir/front`，`emptyOutDir: true` 替换构建产物。开发服务器将 `/api` 和 `/v1` 代理到 `http://127.0.0.1:738`。部署时浏览器按当前页面路径解析 `api/v1/` 并使用同源请求，支持 `base_path`。
 - 登录后按 `minrag-token` 保存浏览器会话，启动时调用 `/auth/me` 恢复当前用户，退出时清除会话。常规 API 统一处理 JSON 响应与空体 `204`。文件上传使用 `FormData`，下载携带认证头。
 - 使用 `fetch` 发带 Authorization 的 POST SSE。解析跨数据块的事件，按任务 ID 合并流式草稿，完成后以持久消息为准。错误先显示后端 `message`，后端缺少说明时补 HTTP 状态。请求失败时保留输入并允许重试。
+- 浏览器 UI 验证脚本位于 `front/tests/chat-ui.mjs`，覆盖回复逐步增长、连续发送后输入区可见和页面运行错误。运行前先启动服务，并临时安装 `playwright-core`：`npm --prefix front install --no-save playwright-core@1.66.0`，然后执行 `npm --prefix front run test:ui`。
 
 ### 9.2 界面与交互
 
 - **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色可用 `#f8f8f5`、卡片与弹层用 `#ffffff`、侧栏用 `#fcfcfa`、主文字用 `#1d2635`、边框用 `#e0e4e7`、操作强调色用 `#365692`。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。
 - 按钮、表单、输入、弹窗、下拉、标签页、卡片、提示、确认及空状态均复用 shadcn/ui。业务布局组合这些组件。移动端用 Sheet 导航和单列布局，桌面用侧栏和内容区。可见控件应有明确用途，统一提供载入、空列表、错误和禁用反馈。
 - 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。Agent 工作区支持创建、改名、修改指令、选择模型、归档、关联资料；工作区包含会话列表、对话区和文件视图。知识库支持创建、改名、归档、分类、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
-- 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。刷新后读取数据库消息。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。
+- 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。刷新后读取数据库消息。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。
 
 ## 10. 安装、构建与启动
 
@@ -288,7 +292,7 @@ npm --prefix front run build
 go run .
 ```
 
-初始化 PostgreSQL 时使用 `psql -d minrag -v ON_ERROR_STOP=1 -f minragdatadir/minrag.pgsql.sql`，并在 `config.yaml` 的 `database` 节点填入对应数据源。模型改动可在数据库中查询 `models.id = 'default'` 后更新 `model_name`、`base_url`、`api_key`。设置改动更新 `settings.id = '1'`，按第 3.3 节的生效方式操作。
+初始化 PostgreSQL 时使用 `psql -d minrag -v ON_ERROR_STOP=1 -f minragdatadir/minrag.pgsql.sql`，并在 `config.yaml` 的 `database` 节点填入对应数据源。模型改动可在数据库中查询 `models.id = 'default-model'` 后更新 `model_name`、`base_url`、`api_key`。设置改动更新 `settings.id = 'default-setting'`，按第 3.3 节的生效方式操作。
 
 Docker 部署从已构建的前端产物打包，运行目录为 `/app`。容器内的 `minragdatadir` 使用持久卷，包含初始化数据库、连接配置、前端产物和平台对应的 Codex 程序。Linux App Server 及可选 MarkItDown 路径通过 `settings` 配置。
 

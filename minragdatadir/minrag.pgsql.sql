@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS models (
  reasoning_effort TEXT NOT NULL DEFAULT '', service_tier TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS settings (
- id TEXT NOT NULL PRIMARY KEY CHECK (id = '1'), server_port TEXT NOT NULL DEFAULT ':738',
+ id TEXT NOT NULL PRIMARY KEY CHECK (id = 'default-setting'), server_port TEXT NOT NULL DEFAULT ':738',
  timeout INTEGER NOT NULL DEFAULT 7200, jwttoken_key TEXT NOT NULL DEFAULT 'jwttoken',
  jwt_secret TEXT NOT NULL DEFAULT 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS',
  base_path TEXT NOT NULL DEFAULT '/', proxy TEXT NOT NULL DEFAULT '',
@@ -32,12 +32,12 @@ CREATE TABLE IF NOT EXISTS settings (
  provider_config_ref TEXT NOT NULL DEFAULT ''
 );
 INSERT INTO models (id, name, model_name, base_url, api_key)
-VALUES ('default', '全局默认模型', 'DeepSeek-V4.1-Flash-1017', 'https://api.moark.com/v1', '')
+VALUES ('default-model', '全局默认模型', 'DeepSeek-V4.1-Flash-1017', 'https://api.moark.com/v1', '')
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO settings (id, server_port, timeout, jwttoken_key, jwt_secret, base_path, proxy, max_request_body_size,
  codex_executable, codex_standalone, markitdown, app_server_version, codex_home, default_model_id, approval_policy, sandbox_policy, provider_config_ref)
-VALUES ('1', ':738', 7200, 'jwttoken', 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS', '/', '', 20971520,
- '', TRUE, '', '', 'minragdatadir/codex-app-server/codex-home', 'default', 'never', 'read-only', '')
+VALUES ('default-setting', ':738', 7200, 'jwttoken', 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS', '/', '', 20971520,
+ '', TRUE, '', '', 'minragdatadir/codex-app-server/codex-home', 'default-model', 'never', 'read-only', '')
 ON CONFLICT (id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS agents (
  id TEXT NOT NULL PRIMARY KEY, owner_user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,

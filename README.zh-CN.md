@@ -18,7 +18,7 @@ minRAG 是一个简洁的智能体工作区。每个用户可以拥有多个智�
 | --- | --- |
 | Go | 1.27（构建基线 1.27.4，启用 CGO） |
 | Node.js / npm | 22.22.0 / 10.9.4 |
-| Codex App Server | Windows x86_64 独立版 `0.175.0`，位于 `minragdatadir/codex-app-server/` |
+| Codex App Server | Windows x86_64 独立版 ，位于 `minragdatadir/codex-app-server/` |
 | MarkItDown | 可选，用于转换 `.docx`、`.xlsx`、`.pptx` |
 
 ## 快速开始
@@ -52,10 +52,10 @@ database:
   slowSQLMillis: -1
 ```
 
-PostgreSQL 使用 `driverName: postgres`、`dialect: postgresql` 和部署方 DSN。全局服务配置在 `settings` 表（`id = '1'`），模型连接在 `models` 表。开始对话前先写入上游模型凭据：
+PostgreSQL 使用 `driverName: postgres`、`dialect: postgresql` 和部署方 DSN。全局服务配置在 `settings` 表（`id = 'default-setting'`），模型连接在 `models` 表。开始对话前先写入上游模型凭据：
 
 ```sql
-UPDATE models SET api_key = '<模型服务 API Key>' WHERE id = 'default';
+UPDATE models SET api_key = '<模型服务 API Key>' WHERE id = 'default-model';
 ```
 
 字段说明见 [AGENTS.md](./AGENTS.md)。

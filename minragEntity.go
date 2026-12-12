@@ -193,7 +193,7 @@ func (entity *Model) GetPKColumnName() string {
 type Setting struct {
 	zorm.EntityStruct
 
-	// Id 固定为 1
+	// Id 固定为 default-setting
 	Id string `column:"id" json:"id"`
 
 	// ServerPort Hertz 监听地址

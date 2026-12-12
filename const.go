@@ -39,7 +39,7 @@ const (
 	defaultCodexHome = codexBaseDir + "codex-home"
 
 	// settings 表固定主键
-	settingsId = "1"
+	settingsId = "default-setting"
 
 	// 认证上下文中的用户标识
 	tokenUserId   = "userId"

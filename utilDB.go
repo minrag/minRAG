@@ -222,7 +222,7 @@ func checkDatabaseStructure(ctx context.Context) error {
 		return err
 	}
 	if setting.Id != settingsId {
-		return errors.New("数据库缺少 settings.id='1' 基础记录")
+		return errors.New("数据库缺少 settings.id='default-setting' 基础记录")
 	}
 	return nil
 }
@@ -259,7 +259,7 @@ func findSettings(ctx context.Context) (Setting, error) {
 		return setting, err
 	}
 	if !has {
-		return setting, errors.New("未找到 settings.id='1' 记录")
+		return setting, errors.New("未找到 settings.id='default-setting' 记录")
 	}
 	return setting, nil
 }

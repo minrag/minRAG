@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
+  Bot,
+  Copy,
   Download,
   FileText,
   Loader2,
@@ -12,12 +14,15 @@ import {
   Settings,
   Square,
   Trash2,
+  User,
 } from "lucide-react"
 import { toast } from "sonner"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -35,6 +40,16 @@ import {
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group"
+import { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader } from "@/components/ui/message"
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@/components/ui/message-scroller"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
@@ -48,7 +63,7 @@ import {
   type Conversation,
   type KnowledgeBase,
   type KnowledgeFileMeta,
-  type Message,
+  type Message as ChatMessage,
   type ModelProfile,
 } from "@/lib/api"
 
@@ -69,7 +84,7 @@ export function AgentWorkspace({
   const [models, setModels] = useState<ModelProfile[]>([])
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [conversation, setConversation] = useState<Conversation | null>(null)
-  const [messages, setMessages] = useState<Message[]>([])
+  const [messages, setMessages] = useState<ChatMessage[]>([])
   const [linkedKbs, setLinkedKbs] = useState<{ id: string; name: string }[]>([])
   const [allKbs, setAllKbs] = useState<KnowledgeBase[]>([])
   const [conversationKbs, setConversationKbs] = useState<{ id: string; name: string }[]>([])
@@ -90,7 +105,7 @@ export function AgentWorkspace({
   const [settingsInstructions, setSettingsInstructions] = useState(agent.instructions)
   const [settingsModel, setSettingsModel] = useState(agent.model_profile_id || "default")
   const [saving, setSaving] = useState(false)
-  const bottomRef = useRef<HTMLDivElement | null>(null)
+  const revealTimerRef = useRef<number | null>(null)
 
   const linkedIds = useMemo(() => new Set(linkedKbs.map((kb) => kb.id)), [linkedKbs])
   const sharedKbs = useMemo(() => allKbs.filter((kb) => kb.type === "shared"), [allKbs])
@@ -159,8 +174,10 @@ export function AgentWorkspace({
   }, [conversation, currentAgent.id, loadMessages, refreshActiveRun])
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
-  }, [messages, draft])
+    return () => {
+      if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     if (!activeRun || !conversation) return
@@ -172,13 +189,41 @@ export function AgentWorkspace({
     return () => window.clearInterval(timer)
   }, [activeRun, conversation, refreshActiveRun, loadMessages])
 
+  // 部分 Responses 服务不产生增量事件,拿到终态文本时逐段展示,避免整段突然出现
+  function revealText(text: string): Promise<void> {
+    return new Promise((resolve) => {
+      let index = 0
+      const step = Math.max(1, Math.ceil(text.length / 120))
+      const tick = () => {
+        index = Math.min(text.length, index + step)
+        setDraft(text.slice(0, index))
+        if (index < text.length) {
+          revealTimerRef.current = window.setTimeout(tick, 16)
+        } else {
+          revealTimerRef.current = null
+          resolve()
+        }
+      }
+      tick()
+    })
+  }
+
+  async function copyMessage(content: string) {
+    try {
+      await navigator.clipboard.writeText(content)
+      toast.success("已复制")
+    } catch {
+      toast.error("复制失败")
+    }
+  }
+
   async function sendMessage() {
     const content = input.trim()
     if (!content || streaming) return
     setError("")
     setStreaming(true)
     setInput("")
-    const optimistic: Message = {
+    const optimistic: ChatMessage = {
       id: `local-${Date.now()}`,
       role: "user",
       content,
@@ -194,12 +239,15 @@ export function AgentWorkspace({
       }
       const conversationId = target.id
       let draftText = ""
+      let finalText = ""
+      let sawDelta = false
       await postTurnStream(
         currentAgent.id,
         conversationId,
         content,
         (event) => {
           if (event.state === "running" && event.delta) {
+            sawDelta = true
             draftText += event.delta
             setDraft(draftText)
           }
@@ -211,17 +259,27 @@ export function AgentWorkspace({
           }
           if (isTerminal(event.state)) {
             setActiveRun(null)
-            if (event.text) setDraft(event.text)
+            if (event.text) {
+              if (sawDelta) {
+                setDraft(event.text)
+              } else {
+                finalText = event.text
+              }
+            }
             if (event.state !== "completed") {
               setError(event.error || "回合执行失败")
             }
           }
         },
       )
-      setDraft("")
+      if (finalText) {
+        await revealText(finalText)
+      }
       await loadMessages(conversationId)
+      setDraft("")
     } catch (err) {
       setError(err instanceof Error ? err.message : "发送失败")
+      setInput((previous) => previous || content)
     } finally {
       setStreaming(false)
       if (conversation) void refreshActiveRun(conversation.id)
@@ -358,18 +416,15 @@ export function AgentWorkspace({
             <ScrollArea className="h-[52vh] pr-2">
               <div className="flex flex-col gap-1">
                 {conversations.map((item) => (
-                  <button
+                  <Button
                     key={item.id}
                     type="button"
+                    variant={conversation?.id === item.id ? "secondary" : "ghost"}
+                    className="h-auto w-full justify-start whitespace-normal px-3 py-2 text-left text-sm"
                     onClick={() => setConversation(item)}
-                    className={
-                      conversation?.id === item.id
-                        ? "rounded-lg bg-accent px-3 py-2 text-left text-sm font-medium"
-                        : "rounded-lg px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent/60"
-                    }
                   >
                     <span className="line-clamp-2">{item.title}</span>
-                  </button>
+                  </Button>
                 ))}
                 {conversations.length === 0 ? (
                   <p className="px-2 py-4 text-xs text-muted-foreground">还没有会话，发送消息会自动创建。</p>
@@ -379,7 +434,7 @@ export function AgentWorkspace({
           </CardContent>
         </Card>
 
-        <Card className="flex min-h-[70vh] min-w-0 flex-col">
+        <Card className="flex h-[calc(100dvh-12rem)] min-h-[520px] min-w-0 flex-col lg:h-[calc(100vh-10rem)]">
           <Tabs value={tab} onValueChange={(value) => setTab(value as "chat" | "files")} className="flex min-h-0 flex-1 flex-col">
             <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
               <TabsList>
@@ -405,45 +460,109 @@ export function AgentWorkspace({
             </div>
 
             <TabsContent value="chat" className="mt-0 flex min-h-0 flex-1 flex-col">
-              <ScrollArea className="min-h-0 flex-1">
-                <div className="flex flex-col gap-3 p-4">
-                  {loadingMessages ? (
-                    <div className="flex justify-center py-6">
-                      <Loader2 className="size-5 animate-spin text-muted-foreground" />
-                    </div>
-                  ) : messages.length === 0 && !draft ? (
-                    <Empty>
-                      <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                          <Send />
-                        </EmptyMedia>
-                        <EmptyTitle>开始对话</EmptyTitle>
-                        <EmptyDescription>发送第一条消息，智能体会在独立线程中回复。</EmptyDescription>
-                      </EmptyHeader>
-                    </Empty>
-                  ) : (
-                    messages.map((message) => (
-                      <div
-                        key={message.id}
-                        className={
-                          message.role === "user"
-                            ? "ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-4 py-2 text-sm text-primary-foreground"
-                            : "mr-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-sm bg-muted px-4 py-2 text-sm"
-                        }
-                      >
-                        {message.content}
-                      </div>
-                    ))
-                  )}
-                  {draft ? (
-                    <div className="mr-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-sm bg-muted px-4 py-2 text-sm">
-                      {draft}
-                      {streaming ? <span className="ml-1 animate-pulse">▍</span> : null}
-                    </div>
-                  ) : null}
-                  <div ref={bottomRef} />
-                </div>
-              </ScrollArea>
+              <MessageScrollerProvider>
+                <MessageScroller className="min-h-0 flex-1">
+                  <MessageScrollerViewport aria-label="对话消息">
+                    <MessageScrollerContent className="gap-4 p-4">
+                      {loadingMessages ? (
+                        <div className="flex justify-center py-6">
+                          <Loader2 className="size-5 animate-spin text-muted-foreground" />
+                        </div>
+                      ) : messages.length === 0 && !draft && !streaming && !activeRun ? (
+                        <div className="flex min-h-[40vh] items-center justify-center">
+                          <Empty>
+                            <EmptyHeader>
+                              <EmptyMedia variant="icon">
+                                <Send />
+                              </EmptyMedia>
+                              <EmptyTitle>开始对话</EmptyTitle>
+                              <EmptyDescription>发送第一条消息，智能体会在独立线程中回复。</EmptyDescription>
+                            </EmptyHeader>
+                          </Empty>
+                        </div>
+                      ) : (
+                        messages.map((message) => (
+                          <MessageScrollerItem key={message.id} messageId={message.id}>
+                            <Message align={message.role === "user" ? "end" : "start"}>
+                              <MessageAvatar>
+                                {message.role === "user" ? (
+                                  <User className="size-4" />
+                                ) : (
+                                  <Bot className="size-4" />
+                                )}
+                              </MessageAvatar>
+                              <MessageContent>
+                                <MessageHeader>
+                                  {message.role === "user" ? "我" : currentAgent.name}
+                                </MessageHeader>
+                                <Bubble
+                                  variant={message.role === "user" ? "default" : "muted"}
+                                  align={message.role === "user" ? "end" : "start"}
+                                >
+                                  <BubbleContent className="whitespace-pre-wrap">
+                                    {message.content}
+                                  </BubbleContent>
+                                </Bubble>
+                                <MessageFooter>
+                                  <span>{formatMessageTime(message.created_at)}</span>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    title="复制"
+                                    onClick={() => void copyMessage(message.content)}
+                                  >
+                                    <Copy className="size-3" />
+                                  </Button>
+                                </MessageFooter>
+                              </MessageContent>
+                            </Message>
+                          </MessageScrollerItem>
+                        ))
+                      )}
+                      {draft ? (
+                        <MessageScrollerItem>
+                          <Message align="start">
+                            <MessageAvatar>
+                              <Bot className="size-4" />
+                            </MessageAvatar>
+                            <MessageContent>
+                              <MessageHeader>{currentAgent.name}</MessageHeader>
+                              <Bubble variant="muted">
+                                <BubbleContent className="whitespace-pre-wrap">
+                                  {draft}
+                                  {streaming ? (
+                                    <span className="ml-1 inline-block animate-pulse">▍</span>
+                                  ) : null}
+                                </BubbleContent>
+                              </Bubble>
+                            </MessageContent>
+                          </Message>
+                        </MessageScrollerItem>
+                      ) : null}
+                      {!draft && (streaming || activeRun) ? (
+                        <MessageScrollerItem>
+                          <Message align="start">
+                            <MessageAvatar>
+                              <Bot className="size-4" />
+                            </MessageAvatar>
+                            <MessageContent>
+                              <MessageHeader>{currentAgent.name}</MessageHeader>
+                              <Bubble variant="muted">
+                                <BubbleContent className="flex items-center gap-2 text-muted-foreground">
+                                  <Loader2 className="size-3.5 animate-spin" />
+                                  正在生成回复…
+                                </BubbleContent>
+                              </Bubble>
+                            </MessageContent>
+                          </Message>
+                        </MessageScrollerItem>
+                      ) : null}
+                      <MessageScrollerItem scrollAnchor />
+                    </MessageScrollerContent>
+                  </MessageScrollerViewport>
+                  <MessageScrollerButton />
+                </MessageScroller>
+              </MessageScrollerProvider>
 
               {error ? (
                 <div className="px-4">
@@ -454,26 +573,54 @@ export function AgentWorkspace({
               ) : null}
 
               <div className="border-t p-3">
-                <div className="flex items-end gap-2">
-                  <Textarea
-                    value={input}
-                    onChange={(event) => setInput(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault()
-                        void sendMessage()
-                      }
-                    }}
-                    placeholder="输入消息，Enter 发送，Shift+Enter 换行"
-                    rows={2}
-                    disabled={streaming}
-                    className="min-h-11 resize-none"
-                  />
-                  <Button onClick={sendMessage} disabled={streaming || !input.trim()}>
-                    {streaming ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-                    发送
-                  </Button>
-                </div>
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void sendMessage()
+                  }}
+                >
+                  <InputGroup>
+                    <InputGroupTextarea
+                      value={input}
+                      onChange={(event) => setInput(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault()
+                          void sendMessage()
+                        }
+                      }}
+                      placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+                      rows={2}
+                      disabled={streaming}
+                      className="min-h-16"
+                    />
+                    <InputGroupAddon align="inline-end" className="self-end pb-1.5">
+                      {activeRun ? (
+                        <InputGroupButton
+                          size="icon-sm"
+                          variant="ghost"
+                          onClick={cancelActiveRun}
+                          title="取消任务"
+                        >
+                          <Square className="size-3.5" />
+                        </InputGroupButton>
+                      ) : null}
+                      <InputGroupButton
+                        type="submit"
+                        size="icon-sm"
+                        variant="default"
+                        disabled={streaming || !input.trim()}
+                        title="发送"
+                      >
+                        {streaming ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Send className="size-4" />
+                        )}
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  </InputGroup>
+                </form>
               </div>
             </TabsContent>
 
@@ -591,12 +738,11 @@ export function AgentWorkspace({
                   key={kb.id}
                   className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm"
                 >
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={linkSelection.includes(kb.id)}
-                    onChange={(event) => {
+                    onCheckedChange={(checked) => {
                       setLinkSelection((previous) =>
-                        event.target.checked
+                        checked === true
                           ? [...previous, kb.id]
                           : previous.filter((id) => id !== kb.id),
                       )
@@ -667,6 +813,12 @@ export function AgentWorkspace({
       </Dialog>
     </div>
   )
+}
+
+function formatMessageTime(value: string) {
+  if (!value) return ""
+  const parts = value.split(" ")
+  return parts.length > 1 ? parts[1].slice(0, 5) : value
 }
 
 function KnowledgeBasePreview({ kb, label }: { kb: { id: string; name: string }; label: string }) {

@@ -18,7 +18,7 @@ minRAG is a compact agent workspace. Each user owns multiple agents; every agent
 | --- | --- |
 | Go | 1.27 (build baseline 1.27.4, CGO enabled) |
 | Node.js / npm | 22.22.0 / 10.9.4 |
-| Codex App Server | Windows x86_64 standalone `0.175.0` in `minragdatadir/codex-app-server/` |
+| Codex App Server | Windows x86_64 standalone  in `minragdatadir/codex-app-server/` |
 | MarkItDown | Optional, for `.docx`, `.xlsx`, `.pptx` conversion |
 
 ## Quick Start
@@ -52,10 +52,10 @@ database:
   slowSQLMillis: -1
 ```
 
-For PostgreSQL use `driverName: postgres`, `dialect: postgresql` and a deployment DSN. Global service settings live in the `settings` table (`id = '1'`); model providers live in `models`. Set the upstream credential before chatting:
+For PostgreSQL use `driverName: postgres`, `dialect: postgresql` and a deployment DSN. Global service settings live in the `settings` table (`id = 'default-setting'`); model providers live in `models`. Set the upstream credential before chatting:
 
 ```sql
-UPDATE models SET api_key = '<your-model-api-key>' WHERE id = 'default';
+UPDATE models SET api_key = '<your-model-api-key>' WHERE id = 'default-model';
 ```
 
 See [AGENTS.md](./AGENTS.md) for every field.

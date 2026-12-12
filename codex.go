@@ -411,6 +411,16 @@ func runCodexTurn(ctx context.Context, req codexTurnRequest) (codexTurnResult, e
 	turnCtx, cancelTurn := context.WithTimeout(ctx, req.Timeout)
 	defer cancelTurn()
 
+	// 部分 Responses 网关缺少标准事件字段, 通过本机回环代理补齐后再交给 App Server
+	if strings.TrimSpace(req.Model.BaseUrl) != "" {
+		proxy, localBase, proxyErr := startResponsesProxy(req.Model.BaseUrl)
+		if proxyErr != nil {
+			return result, fmt.Errorf("准备模型兼容代理失败: %w", proxyErr)
+		}
+		defer proxy.Close()
+		req.Model.BaseUrl = localBase
+	}
+
 	client, err := startCodexClient(req)
 	if err != nil {
 		return result, err
