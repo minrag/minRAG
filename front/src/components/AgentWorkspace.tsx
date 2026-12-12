@@ -93,11 +93,15 @@ function isTerminal(state: string) {
   return state === "completed" || state === "failed" || state === "cancelled"
 }
 
+type RunTraceItem =
+  | { id: string; type: "reasoning"; text: string }
+  | { id: string; type: "step"; step: RunStep }
+  | { id: string; type: "text"; text: string }
+
 type RunView = {
   activeRun: ActiveRun | null
   draft: string
-  reasoning: string
-  steps: RunStep[]
+  trace: RunTraceItem[]
   streaming: boolean
   error: string
 }
@@ -105,8 +109,7 @@ type RunView = {
 const emptyRunView: RunView = {
   activeRun: null,
   draft: "",
-  reasoning: "",
-  steps: [],
+  trace: [],
   streaming: false,
   error: "",
 }
@@ -180,8 +183,8 @@ export function AgentWorkspace({
   const currentView = conversation ? runViews[conversation.id] ?? emptyRunView : emptyRunView
   const activeRun = currentView.activeRun
   const draft = currentView.draft
-  const reasoning = currentView.reasoning
-  const steps = currentView.steps
+  const trace = currentView.trace
+  const traceHasText = trace.some((item) => item.type === "text")
   const streaming = currentView.streaming
   const error = pageError || currentView.error
 
@@ -406,8 +409,7 @@ export function AgentWorkspace({
       updateRunView(conversationId, (view) => ({
         ...view,
         draft: "",
-        reasoning: "",
-        steps: [],
+        trace: [],
         streaming: true,
         error: "",
       }))
@@ -430,14 +432,14 @@ export function AgentWorkspace({
       updateRunView(conversationId, (view) => ({
         ...view,
         draft: "",
-        reasoning: "",
-        steps: [],
+        trace: [],
         streaming: true,
         error: "",
       }))
       let draftText = ""
       let finalText = ""
       let sawDelta = false
+      let sawReasoningDelta = false
       await postTurnStream(
         currentAgent.id,
         conversationId,
@@ -447,25 +449,36 @@ export function AgentWorkspace({
           if (event.state === "running" && event.delta) {
             sawDelta = true
             draftText += event.delta
-            updateRunView(conversationId, (view) => ({ ...view, draft: draftText }))
-          }
-          if (event.reasoning_delta) {
             updateRunView(conversationId, (view) => ({
               ...view,
-              reasoning: view.reasoning + (event.reasoning_delta ?? ""),
+              draft: draftText,
+              trace: appendTextDelta(view.trace, event.delta ?? ""),
             }))
           }
-          if (event.reasoning !== undefined) {
-            updateRunView(conversationId, (view) => ({ ...view, reasoning: event.reasoning ?? "" }))
+          if (event.reasoning_delta) {
+            sawReasoningDelta = true
+            updateRunView(conversationId, (view) => ({
+              ...view,
+              trace: appendReasoningDelta(view.trace, event.reasoning_delta ?? ""),
+            }))
+          }
+          if (event.reasoning !== undefined && !sawReasoningDelta) {
+            updateRunView(conversationId, (view) => ({
+              ...view,
+              trace: setFallbackReasoning(view.trace, event.reasoning ?? ""),
+            }))
           }
           if (event.step) {
             updateRunView(conversationId, (view) => ({
               ...view,
-              steps: upsertRunStep(view.steps, event.step as RunStep),
+              trace: upsertTraceStep(view.trace, event.step as RunStep),
             }))
           }
           if (event.steps) {
-            updateRunView(conversationId, (view) => ({ ...view, steps: event.steps ?? [] }))
+            updateRunView(conversationId, (view) => ({
+              ...view,
+              trace: syncTraceSteps(view.trace, event.steps ?? []),
+            }))
           }
           if (event.state === "queued" || event.state === "running") {
             updateRunView(conversationId, (view) => ({
@@ -481,7 +494,11 @@ export function AgentWorkspace({
             }))
             if (event.text) {
               if (sawDelta) {
-                updateRunView(conversationId, (view) => ({ ...view, draft: event.text ?? "" }))
+                updateRunView(conversationId, (view) => ({
+                  ...view,
+                  draft: event.text ?? "",
+                  trace: replaceLastText(view.trace, event.text ?? ""),
+                }))
               } else {
                 finalText = event.text
               }
@@ -824,7 +841,7 @@ export function AgentWorkspace({
                                     ) : null}
                                     <MessageContent>
                                       {isLastAssistant ? (
-                                        <AgentTrace reasoning={reasoning} steps={steps} streaming={false} />
+                                        <AgentTrace trace={trace} streaming={false} />
                                       ) : null}
                                       <Bubble
                                         variant={isUser ? "default" : "ghost"}
@@ -907,28 +924,30 @@ export function AgentWorkspace({
                             </div>
                             <MessageContent>
                               <AgentTrace
-                                reasoning={reasoning}
-                                steps={steps}
+                                trace={trace}
                                 streaming={streaming || activeRun !== null}
+                                includeText
                               />
-                              <Bubble variant="ghost" align="start">
-                                <BubbleContent>
-                                  {draft ? (
-                                    <MessageResponse
-                                      mode="streaming"
-                                      isAnimating={streaming}
-                                      caret={streaming ? "block" : undefined}
-                                    >
-                                      {draft}
-                                    </MessageResponse>
-                                  ) : (
-                                    <span className="flex items-center gap-2 text-muted-foreground">
-                                      <Loader2 className="size-3.5 animate-spin" />
-                                      正在生成回复…
-                                    </span>
-                                  )}
-                                </BubbleContent>
-                              </Bubble>
+                              {!traceHasText ? (
+                                <Bubble variant="ghost" align="start">
+                                  <BubbleContent>
+                                    {draft ? (
+                                      <MessageResponse
+                                        mode="streaming"
+                                        isAnimating={streaming}
+                                        caret={streaming ? "block" : undefined}
+                                      >
+                                        {draft}
+                                      </MessageResponse>
+                                    ) : (
+                                      <span className="flex items-center gap-2 text-muted-foreground">
+                                        <Loader2 className="size-3.5 animate-spin" />
+                                        {trace.length > 0 ? "正在执行…" : "正在生成回复…"}
+                                      </span>
+                                    )}
+                                  </BubbleContent>
+                                </Bubble>
+                              ) : null}
                             </MessageContent>
                           </Message>
                         </MessageScrollerItem>
@@ -1314,13 +1333,68 @@ export function AgentWorkspace({
   )
 }
 
-function upsertRunStep(steps: RunStep[], next: RunStep): RunStep[] {
-  const index = steps.findIndex((step) => step.id === next.id)
-  if (index < 0) {
-    return [...steps, next]
+let traceSequence = 0
+
+function nextTraceId() {
+  traceSequence += 1
+  return `trace-${traceSequence}`
+}
+
+function appendReasoningDelta(trace: RunTraceItem[], delta: string): RunTraceItem[] {
+  if (!delta) return trace
+  const last = trace[trace.length - 1]
+  if (last?.type === "reasoning") {
+    return [...trace.slice(0, -1), { ...last, text: last.text + delta }]
   }
-  const merged = { ...steps[index], ...next }
-  return steps.map((step, current) => (current === index ? merged : step))
+  return [...trace, { id: nextTraceId(), type: "reasoning", text: delta }]
+}
+
+function appendTextDelta(trace: RunTraceItem[], delta: string): RunTraceItem[] {
+  if (!delta) return trace
+  const last = trace[trace.length - 1]
+  if (last?.type === "text") {
+    return [...trace.slice(0, -1), { ...last, text: last.text + delta }]
+  }
+  return [...trace, { id: nextTraceId(), type: "text", text: delta }]
+}
+
+// 部分服务只在推理项完成时返回累计摘要，没有增量事件时用整段摘要兜底
+function setFallbackReasoning(trace: RunTraceItem[], text: string): RunTraceItem[] {
+  if (!text) return trace
+  const index = trace.findIndex((item) => item.type === "reasoning")
+  if (index < 0) {
+    return [{ id: nextTraceId(), type: "reasoning", text }, ...trace]
+  }
+  return trace.map((item, current) =>
+    current === index && item.type === "reasoning" ? { ...item, text } : item,
+  )
+}
+
+function upsertTraceStep(trace: RunTraceItem[], step: RunStep): RunTraceItem[] {
+  const index = trace.findIndex((item) => item.type === "step" && item.step.id === step.id)
+  if (index < 0) {
+    return [...trace, { id: nextTraceId(), type: "step", step }]
+  }
+  return trace.map((item, current) => {
+    if (current !== index || item.type !== "step") return item
+    return { ...item, step: { ...item.step, ...step } }
+  })
+}
+
+function syncTraceSteps(trace: RunTraceItem[], steps: RunStep[]): RunTraceItem[] {
+  let next = trace
+  for (const step of steps) {
+    next = upsertTraceStep(next, step)
+  }
+  return next
+}
+
+function replaceLastText(trace: RunTraceItem[], text: string): RunTraceItem[] {
+  const last = trace[trace.length - 1]
+  if (last?.type !== "text") {
+    return text ? [...trace, { id: nextTraceId(), type: "text", text }] : trace
+  }
+  return [...trace.slice(0, -1), { ...last, text }]
 }
 
 function traceStepIcon(step: RunStep) {
@@ -1332,65 +1406,119 @@ function traceStepIcon(step: RunStep) {
 }
 
 function AgentTrace({
-  reasoning,
-  steps,
+  trace,
   streaming,
+  includeText = false,
 }: {
-  reasoning: string
-  steps: RunStep[]
+  trace: RunTraceItem[]
   streaming: boolean
+  includeText?: boolean
 }) {
-  if (!reasoning && steps.length === 0) {
+  const visible = includeText ? trace : trace.filter((item) => item.type !== "text")
+  if (visible.length === 0) {
     return null
   }
+  // 相邻的思考和步骤合并到一个卡片，文本段保持原来的先后位置
+  const groups: RunTraceItem[][] = []
+  for (const item of visible) {
+    const last = groups[groups.length - 1]
+    if (item.type === "text" || !last || last[0]?.type === "text") {
+      groups.push([item])
+    } else {
+      last.push(item)
+    }
+  }
   return (
-    <div className="w-full max-w-full rounded-xl border border-border/70 bg-muted/20 px-3 py-2">
-      <Trace>
-        {reasoning ? (
-          <TraceCollapsible defaultOpen={streaming}>
-            <TraceCollapsibleTrigger>
-              <TraceLine status={streaming ? "running" : undefined}>
-                <TraceIcon>
-                  <BrainCircuit className="size-4" />
-                </TraceIcon>
-                <TraceTitle>思考过程</TraceTitle>
-                <TraceDescription>{streaming ? "进行中" : "已完成"}</TraceDescription>
-              </TraceLine>
-            </TraceCollapsibleTrigger>
-            <TraceCollapsibleContent>
-              <div className="whitespace-pre-wrap text-xs leading-relaxed">{reasoning}</div>
-            </TraceCollapsibleContent>
-          </TraceCollapsible>
-        ) : null}
-        {steps.map((step) => (
-          <TraceCollapsible key={step.id} defaultOpen={step.status === "running"}>
-            <TraceCollapsibleTrigger>
-              <TraceLine
-                status={
-                  step.status === "failed"
-                    ? "error"
-                    : step.status === "running"
-                      ? "running"
-                      : undefined
-                }
+    <div className="flex w-full flex-col gap-2">
+      {groups.map((group, groupIndex) => {
+        const head = group[0]
+        if (head.type === "text") {
+          const active = streaming && groupIndex === groups.length - 1
+          return (
+            <div key={head.id} className="w-full">
+              <MessageResponse
+                mode={active ? "streaming" : "static"}
+                isAnimating={active}
+                caret={active ? "block" : undefined}
               >
-                <TraceIcon>{traceStepIcon(step)}</TraceIcon>
-                <TraceTitle>{step.title || "执行步骤"}</TraceTitle>
-                <TraceDescription>
-                  {step.status === "failed" ? "失败" : step.status === "running" ? "进行中" : "完成"}
-                </TraceDescription>
-              </TraceLine>
-            </TraceCollapsibleTrigger>
-            {step.detail ? (
-              <TraceCollapsibleContent>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
-                  {step.detail}
-                </pre>
-              </TraceCollapsibleContent>
-            ) : null}
-          </TraceCollapsible>
-        ))}
-      </Trace>
+                {head.text}
+              </MessageResponse>
+            </div>
+          )
+        }
+        return (
+          <div
+            key={head.id}
+            className="w-full max-w-full rounded-xl border border-border/70 bg-muted/20 px-3 py-2"
+          >
+            <Trace>
+              {group.map((item, itemIndex) => {
+                const isLast = groupIndex === groups.length - 1 && itemIndex === group.length - 1
+                if (item.type === "reasoning") {
+                  return (
+                    <TraceCollapsible key={item.id} defaultOpen={streaming && isLast}>
+                      <TraceCollapsibleTrigger>
+                        <TraceLine status={streaming && isLast ? "running" : undefined}>
+                          <TraceIcon>
+                            <BrainCircuit className="size-4" />
+                          </TraceIcon>
+                          <TraceTitle>思考过程</TraceTitle>
+                          <TraceDescription>
+                            {streaming && isLast ? "进行中" : "已完成"}
+                          </TraceDescription>
+                        </TraceLine>
+                      </TraceCollapsibleTrigger>
+                      <TraceCollapsibleContent>
+                        <div className="whitespace-pre-wrap text-xs leading-relaxed">
+                          {item.text}
+                        </div>
+                      </TraceCollapsibleContent>
+                    </TraceCollapsible>
+                  )
+                }
+                if (item.type === "step") {
+                  return (
+                    <TraceCollapsible
+                      key={item.id}
+                      defaultOpen={item.step.status === "running"}
+                    >
+                      <TraceCollapsibleTrigger>
+                        <TraceLine
+                          status={
+                            item.step.status === "failed"
+                              ? "error"
+                              : item.step.status === "running"
+                                ? "running"
+                                : undefined
+                          }
+                        >
+                          <TraceIcon>{traceStepIcon(item.step)}</TraceIcon>
+                          <TraceTitle>{item.step.title || "执行步骤"}</TraceTitle>
+                          <TraceDescription>
+                            {item.step.status === "failed"
+                              ? "失败"
+                              : item.step.status === "running"
+                                ? "进行中"
+                                : "完成"}
+                          </TraceDescription>
+                        </TraceLine>
+                      </TraceCollapsibleTrigger>
+                      {item.step.detail ? (
+                        <TraceCollapsibleContent>
+                          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
+                            {item.step.detail}
+                          </pre>
+                        </TraceCollapsibleContent>
+                      ) : null}
+                    </TraceCollapsible>
+                  )
+                }
+                return null
+              })}
+            </Trace>
+          </div>
+        )
+      })}
     </div>
   )
 }
