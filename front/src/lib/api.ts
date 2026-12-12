@@ -70,6 +70,16 @@ export type KnowledgeBase = {
 
 export type Conversation = { id: string; title: string }
 
+export type ChatAttachment = {
+  id: string
+  name: string
+  path: string
+  media_type: string
+  size: number
+  image: boolean
+  created_at: string
+}
+
 export type Message = {
   id: string
   role: string
@@ -163,6 +173,23 @@ export const api = {
   archiveAgent(id: string) {
     return request<void>("DELETE", `agents/${id}`)
   },
+  async uploadChatAttachment(agentId: string, file: File) {
+    const form = new FormData()
+    form.append("file", file)
+    const headers: Record<string, string> = {}
+    if (auth.token) headers.Authorization = `Bearer ${auth.token}`
+    const response = await fetch(apiUrl(`agents/${agentId}/attachments`), {
+      method: "POST",
+      headers,
+      body: form,
+    })
+    if (!response.ok) throw await toApiError(response)
+    const payload = (await response.json()) as ApiEnvelope<ChatAttachment>
+    return payload.data as ChatAttachment
+  },
+  deleteChatAttachment(agentId: string, attachmentId: string) {
+    return request<void>("DELETE", `agents/${agentId}/attachments/${attachmentId}`)
+  },
   conversations(agentId: string) {
     return request<Conversation[]>("GET", `agents/${agentId}/conversations`)
   },
@@ -246,6 +273,7 @@ export async function postTurnStream(
   agentId: string,
   conversationId: string,
   content: string,
+  attachmentIds: string[],
   onEvent: (event: RunEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -256,7 +284,7 @@ export async function postTurnStream(
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     },
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({ content, attachment_ids: attachmentIds }),
     signal,
   })
   if (!response.ok) throw await toApiError(response)

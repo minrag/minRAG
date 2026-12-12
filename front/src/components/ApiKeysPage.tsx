@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Copy, KeyRound, Loader2, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
+import { PageHeader } from "@/components/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -15,6 +16,7 @@ import {
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { api, type ApiKeyInfo } from "@/lib/api"
 
 export function ApiKeysPage() {
@@ -88,17 +90,19 @@ export function ApiKeysPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">API 密钥</h2>
-          <p className="text-sm text-muted-foreground">用于调用 OpenAI 兼容接口，明文只显示一次。</p>
-        </div>
-        <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="size-4" />
-          创建密钥
-        </Button>
-      </div>
+    <div className="animate-fade-up mx-auto flex w-full max-w-6xl flex-col gap-6">
+      <PageHeader
+        eyebrow="API"
+        title="API 密钥"
+        description="用于调用 OpenAI 兼容接口。密钥明文只显示一次，撤销后立即失效。"
+        icon={KeyRound}
+        actions={
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="size-4" />
+            创建密钥
+          </Button>
+        }
+      />
 
       {loading ? (
         <div className="flex h-32 items-center justify-center">
@@ -106,7 +110,7 @@ export function ApiKeysPage() {
         </div>
       ) : keys.length === 0 ? (
         <Card>
-          <CardContent className="py-10">
+          <CardContent className="py-12">
             <Empty>
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -124,41 +128,65 @@ export function ApiKeysPage() {
         </Card>
       ) : (
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base">密钥列表</CardTitle>
-            <CardDescription>撤销后密钥立即失效。</CardDescription>
+          <CardHeader className="flex flex-row items-center justify-between gap-3">
+            <div>
+              <CardTitle>密钥列表</CardTitle>
+              <CardDescription className="mt-1">共 {keys.length} 个密钥，明文不会再次显示。</CardDescription>
+            </div>
+            <Badge variant="outline" className="rounded-full px-3 py-1">
+              {keys.filter((key) => !key.revoked_at).length} 个有效
+            </Badge>
           </CardHeader>
-          <CardContent className="flex flex-col gap-2">
-            {keys.map((key) => (
-              <div
-                key={key.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">{key.name}</div>
-                  <div className="text-xs text-muted-foreground">
-                    创建于 {key.created_at || "-"}
-                    {key.last_used_at ? ` · 最近使用 ${key.last_used_at}` : ""}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {key.revoked_at ? (
-                    <Badge variant="destructive">已撤销</Badge>
-                  ) : (
-                    <Badge variant="secondary">有效</Badge>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="撤销"
-                    disabled={Boolean(key.revoked_at)}
-                    onClick={() => setRevokeTarget(key)}
-                  >
-                    <Trash2 className="size-4 text-destructive" />
-                  </Button>
-                </div>
-              </div>
-            ))}
+          <CardContent className="px-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="ps-5">名称</TableHead>
+                  <TableHead className="hidden md:table-cell">创建时间</TableHead>
+                  <TableHead className="hidden lg:table-cell">最近使用</TableHead>
+                  <TableHead>状态</TableHead>
+                  <TableHead className="pe-5 text-end">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {keys.map((key) => (
+                  <TableRow key={key.id}>
+                    <TableCell className="ps-5">
+                      <div className="flex items-center gap-2">
+                        <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                          <KeyRound className="size-4" />
+                        </div>
+                        <span className="font-medium">{key.name}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="hidden text-muted-foreground md:table-cell">
+                      {key.created_at || "-"}
+                    </TableCell>
+                    <TableCell className="hidden text-muted-foreground lg:table-cell">
+                      {key.last_used_at || "从未使用"}
+                    </TableCell>
+                    <TableCell>
+                      {key.revoked_at ? (
+                        <Badge variant="destructive">已撤销</Badge>
+                      ) : (
+                        <Badge variant="secondary">有效</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="pe-5 text-end">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        title="撤销"
+                        disabled={Boolean(key.revoked_at)}
+                        onClick={() => setRevokeTarget(key)}
+                      >
+                        <Trash2 className="size-4 text-destructive" />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </CardContent>
         </Card>
       )}

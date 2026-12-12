@@ -137,6 +137,7 @@ type codexTurnRequest struct {
 	Instructions string
 	ThreadID     string
 	Input        string
+	ImagePaths   []string
 	Timeout      time.Duration
 	OnDelta      func(string)
 	// OnReasoningDelta 推理摘要增量
@@ -547,10 +548,15 @@ func runCodexTurn(ctx context.Context, req codexTurnRequest) (codexTurnResult, e
 	result.ThreadID = threadResult.Thread.Id
 
 	// 3. 启动回合
+	inputItems := make([]map[string]interface{}, 0, len(req.ImagePaths)+1)
+	inputItems = append(inputItems, map[string]interface{}{"type": "text", "text": req.Input})
+	for _, imagePath := range req.ImagePaths {
+		inputItems = append(inputItems, map[string]interface{}{"type": "localImage", "path": imagePath})
+	}
 	turnParams := map[string]interface{}{
 		"threadId":       result.ThreadID,
 		"cwd":            req.Cwd,
-		"input":          []map[string]interface{}{{"type": "text", "text": req.Input}},
+		"input":          inputItems,
 		"approvalPolicy": codexApprovalPolicy(),
 		"sandboxPolicy":  codexSandboxPolicy(),
 	}

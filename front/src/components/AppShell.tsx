@@ -1,138 +1,306 @@
-import { useState } from "react"
-import { Bot, KeyRound, LayoutDashboard, Library, LogOut, Menu } from "lucide-react"
+import { useEffect, useState } from "react"
+import {
+  Bot,
+  ChevronsUpDown,
+  KeyRound,
+  LayoutDashboard,
+  Library,
+  Loader2,
+  LogOut,
+  Sparkles,
+} from "lucide-react"
 import { AgentsPage } from "@/components/AgentsPage"
 import { AgentWorkspace } from "@/components/AgentWorkspace"
 import { ApiKeysPage } from "@/components/ApiKeysPage"
 import { KnowledgeBasesPage } from "@/components/KnowledgeBasesPage"
 import { OverviewPage } from "@/components/OverviewPage"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Separator } from "@/components/ui/separator"
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarRail,
+  SidebarSeparator,
+  SidebarTrigger,
+} from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
-import type { Agent, Me } from "@/lib/api"
+import { api, type Agent, type Me } from "@/lib/api"
+import { navigateTo, pathForView, useRoute, type PageView } from "@/lib/router"
 
-type View = "overview" | "agents" | "knowledge" | "api-keys"
-
-const navItems: { key: View; label: string; icon: typeof Bot }[] = [
-  { key: "overview", label: "总览", icon: LayoutDashboard },
-  { key: "agents", label: "智能体", icon: Bot },
-  { key: "knowledge", label: "知识库", icon: Library },
-  { key: "api-keys", label: "API 密钥", icon: KeyRound },
+const navItems: {
+  key: PageView
+  label: string
+  description: string
+  icon: typeof Bot
+}[] = [
+  { key: "overview", label: "总览", description: "工作区概览", icon: LayoutDashboard },
+  { key: "agents", label: "智能体", description: "项目与对话", icon: Bot },
+  { key: "knowledge", label: "知识库", description: "文件与资料", icon: Library },
+  { key: "api-keys", label: "API 密钥", description: "开放接口", icon: KeyRound },
 ]
 
+function initials(value: string) {
+  return (value.slice(0, 2) || "MR").toUpperCase()
+}
+
 export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void }) {
-  const [view, setView] = useState<View>("overview")
-  const [agent, setAgent] = useState<Agent | null>(null)
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const route = useRoute()
+  const [loadedAgent, setLoadedAgent] = useState<Agent | null>(null)
+  const [agentError, setAgentError] = useState<{ id: string; message: string } | null>(null)
 
-  const title = navItems.find((item) => item.key === view)?.label ?? "总览"
+  const view: PageView =
+    route.name === "agents" || route.name === "agent"
+      ? "agents"
+      : route.name === "knowledge"
+        ? "knowledge"
+        : route.name === "api-keys"
+          ? "api-keys"
+          : "overview"
+  const currentNav = navItems.find((item) => item.key === view) ?? navItems[0]
+  const routeAgentId = route.name === "agent" ? route.agentId : ""
+  const agent = loadedAgent && loadedAgent.id === routeAgentId ? loadedAgent : null
+  const agentLoading =
+    Boolean(routeAgentId) && !agent && agentError?.id !== routeAgentId
 
-  function navigate(next: View) {
-    setView(next)
-    if (next !== "agents") setAgent(null)
-    setMobileOpen(false)
+  useEffect(() => {
+    if (route.name === "login") {
+      navigateTo(pathForView.overview, { replace: true })
+    }
+  }, [route.name])
+
+  useEffect(() => {
+    if (!routeAgentId || loadedAgent?.id === routeAgentId) return
+    let cancelled = false
+    api
+      .agents()
+      .then((list) => {
+        if (cancelled) return
+        const found = list.find((item) => item.id === routeAgentId)
+        if (!found) {
+          setAgentError({ id: routeAgentId, message: "智能体不存在或已被归档" })
+          return
+        }
+        setLoadedAgent(found)
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setAgentError({
+          id: routeAgentId,
+          message: err instanceof Error ? err.message : "加载智能体失败",
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [routeAgentId, loadedAgent])
+
+  function navigate(next: PageView) {
+    navigateTo(pathForView[next])
   }
 
   function openAgent(next: Agent) {
-    setAgent(next)
-    setView("agents")
+    setLoadedAgent(next)
+    navigateTo(`/agents/${encodeURIComponent(next.id)}`)
   }
 
-  const sidebar = (
-    <div className="flex h-full flex-col gap-4 p-4">
-      <div className="flex items-center gap-2 px-2 py-1">
-        <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-          <Bot className="size-4" />
-        </div>
-        <div className="leading-tight">
-          <div className="text-sm font-semibold">minRAG</div>
-          <div className="text-xs text-muted-foreground">智能体工作区</div>
-        </div>
-      </div>
-      <Separator />
-      <nav className="flex flex-1 flex-col gap-1">
-        {navItems.map((item) => {
-          const Icon = item.icon
-          const active = view === item.key
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => navigate(item.key)}
-              className={cn(
-                "flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors",
-                active
-                  ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-                  : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
-              )}
-            >
-              <Icon className="size-4" />
-              {item.label}
-            </button>
-          )
-        })}
-      </nav>
-      <Separator />
-      <div className="flex items-center gap-2 rounded-lg px-2 py-1">
-        <Avatar className="size-8">
-          <AvatarFallback className="bg-primary/10 text-xs text-primary">
-            {(user.email.slice(0, 2) || "MR").toUpperCase()}
-          </AvatarFallback>
-        </Avatar>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-medium">{user.email}</div>
-          <div className="text-[11px] text-muted-foreground">{user.system_role}</div>
-        </div>
-        <Button variant="ghost" size="icon" onClick={onLogout} title="退出登录">
+  function closeAgent() {
+    navigateTo(pathForView.agents)
+  }
+
+  const userMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <SidebarMenuButton
+          size="lg"
+          className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+        >
+          <Avatar className="size-8 rounded-lg">
+            <AvatarFallback className="rounded-lg bg-primary/10 text-xs font-semibold text-primary">
+              {initials(user.email)}
+            </AvatarFallback>
+          </Avatar>
+          <div className="grid flex-1 text-start text-sm leading-tight">
+            <span className="truncate font-semibold">{user.email.split("@")[0]}</span>
+            <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+          </div>
+          <ChevronsUpDown className="ms-auto size-4" />
+        </SidebarMenuButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-56" side="right" align="end" sideOffset={8}>
+        <DropdownMenuLabel className="font-normal">
+          <div className="flex flex-col gap-1">
+            <span className="text-sm font-medium">{user.email.split("@")[0]}</span>
+            <span className="text-xs text-muted-foreground">{user.email}</span>
+            <span className="mt-1 w-fit rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+              {user.system_role}
+            </span>
+          </div>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuItem onClick={() => navigate("api-keys")}>
+            <KeyRound className="size-4" />
+            API 密钥
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onClick={onLogout}>
           <LogOut className="size-4" />
-        </Button>
-      </div>
-    </div>
+          退出登录
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 
   return (
-    <div className="flex min-h-full bg-background">
-      <aside className="hidden w-60 shrink-0 border-r border-sidebar-border bg-sidebar md:block">
-        {sidebar}
-      </aside>
+    <SidebarProvider defaultOpen>
+      <Sidebar collapsible="icon" variant="sidebar">
+        <SidebarHeader className="pt-3">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton size="lg" className="gap-3" asChild>
+                <button type="button" onClick={() => navigate("overview")} className="text-start">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-primary/70 text-primary-foreground shadow-sm">
+                    <Sparkles className="size-4" />
+                  </div>
+                  <div className="grid flex-1 leading-tight">
+                    <span className="truncate text-sm font-semibold tracking-tight">minRAG</span>
+                    <span className="truncate text-[11px] text-muted-foreground">Agent workspace</span>
+                  </div>
+                </button>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarHeader>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-card px-4 md:px-6">
-          <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-            <SheetTrigger asChild>
-              <Button variant="ghost" size="icon" className="md:hidden">
-                <Menu className="size-5" />
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="left" className="w-64 bg-sidebar p-0">
-              <SheetTitle className="sr-only">导航</SheetTitle>
-              {sidebar}
-            </SheetContent>
-          </Sheet>
-          <h1 className="text-sm font-semibold">{title}</h1>
+        <SidebarSeparator />
+
+        <SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupLabel>工作区</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {navItems.map((item) => {
+                  const Icon = item.icon
+                  return (
+                    <SidebarMenuItem key={item.key}>
+                      <SidebarMenuButton
+                        isActive={view === item.key}
+                        tooltip={item.label}
+                        onClick={() => navigate(item.key)}
+                      >
+                        <Icon />
+                        <span>{item.label}</span>
+                        {view === item.key ? (
+                          <span className="ms-auto size-1.5 rounded-full bg-primary" />
+                        ) : null}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+
+          <SidebarGroup className="mt-auto">
+            <SidebarGroupLabel>提示</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <div className="rounded-xl border border-sidebar-border/80 bg-sidebar-accent/50 p-3 text-xs leading-relaxed text-muted-foreground group-data-[collapsible=icon]:hidden">
+                <div className="mb-1 flex items-center gap-1.5 font-medium text-sidebar-foreground">
+                  <Sparkles className="size-3.5 text-primary" />
+                  Codex App Server
+                </div>
+                每个智能体拥有独立项目目录，支持多会话并行。
+              </div>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        </SidebarContent>
+
+        <SidebarFooter className="pb-3">
+          <SidebarMenu>
+            <SidebarMenuItem>{userMenu}</SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarFooter>
+        <SidebarRail />
+      </Sidebar>
+
+      <SidebarInset className="h-svh min-w-0 overflow-hidden">
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-3 border-b border-border/80 bg-background/85 px-4 backdrop-blur-xl md:px-6">
+          <SidebarTrigger className="-ms-1" />
+          <Separator orientation="vertical" className="h-5" />
+          <Breadcrumb className="min-w-0">
+            <BreadcrumbList>
+              <BreadcrumbItem className="hidden sm:block">
+                <span className="text-xs font-medium text-muted-foreground">minRAG</span>
+              </BreadcrumbItem>
+              <BreadcrumbSeparator className="hidden sm:block" />
+              <BreadcrumbItem>
+                <BreadcrumbPage className="truncate text-sm font-medium">{currentNav.label}</BreadcrumbPage>
+              </BreadcrumbItem>
+              {agent ? (
+                <>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem className="min-w-0">
+                    <BreadcrumbPage className="truncate text-sm font-medium">{agent.name}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </>
+              ) : null}
+            </BreadcrumbList>
+          </Breadcrumb>
           <div className="flex-1" />
+          <Button
+            variant="outline"
+            size="sm"
+            className="hidden gap-2 rounded-full sm:inline-flex"
+            onClick={() => navigate("api-keys")}
+          >
+            <KeyRound className="size-3.5" />
+            OpenAI API
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="gap-2">
-                <Avatar className="size-6">
-                  <AvatarFallback className="bg-primary/10 text-[10px] text-primary">
-                    {(user.email.slice(0, 2) || "MR").toUpperCase()}
+              <Button variant="ghost" size="icon" className="rounded-full">
+                <Avatar className="size-8">
+                  <AvatarFallback className="bg-primary/10 text-[11px] font-semibold text-primary">
+                    {initials(user.email)}
                   </AvatarFallback>
                 </Avatar>
-                <span className="hidden text-xs text-muted-foreground sm:inline">{user.email}</span>
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuLabel>{user.email}</DropdownMenuLabel>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuLabel className="font-normal">
+                <div className="flex flex-col gap-1">
+                  <span className="text-sm font-medium">{user.email.split("@")[0]}</span>
+                  <span className="text-xs text-muted-foreground">{user.email}</span>
+                </div>
+              </DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={onLogout}>
                 <LogOut className="size-4" />
@@ -142,17 +310,33 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
           </DropdownMenu>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
+        <main
+          className={cn(
+            "min-h-0 flex-1",
+            agent
+              ? "overflow-hidden p-3 md:p-4"
+              : "overflow-y-auto p-4 md:p-6 lg:p-8",
+          )}
+        >
           {view === "overview" ? (
             <OverviewPage onOpenAgent={openAgent} onNavigate={navigate} />
           ) : null}
           {view === "agents" ? (
-            agent ? (
-              <AgentWorkspace
-                agent={agent}
-                onBack={() => setAgent(null)}
-                onUpdated={setAgent}
-              />
+            routeAgentId ? (
+              agent && agent.id === routeAgentId ? (
+                <AgentWorkspace key={agent.id} agent={agent} onBack={closeAgent} onUpdated={setLoadedAgent} />
+              ) : agentLoading ? (
+                <div className="flex h-full items-center justify-center">
+                  <Loader2 className="size-6 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+                  <p>{agentError?.message || "智能体不存在或已被归档"}</p>
+                  <Button variant="outline" onClick={() => navigate("agents")}>
+                    返回智能体列表
+                  </Button>
+                </div>
+              )
             ) : (
               <AgentsPage onOpenAgent={openAgent} />
             )
@@ -160,7 +344,7 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
           {view === "knowledge" ? <KnowledgeBasesPage /> : null}
           {view === "api-keys" ? <ApiKeysPage /> : null}
         </main>
-      </div>
-    </div>
+      </SidebarInset>
+    </SidebarProvider>
   )
 }

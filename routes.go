@@ -45,6 +45,8 @@ func registerRoutes(h *server.Hertz) {
 		api.POST("/agents", funcCreateAgent)
 		api.PATCH("/agents/:id", funcUpdateAgent)
 		api.DELETE("/agents/:id", funcArchiveAgent)
+		api.POST("/agents/:id/attachments", funcUploadChatAttachment)
+		api.DELETE("/agents/:id/attachments/:attachment", funcDeleteChatAttachment)
 
 		api.GET("/knowledge-bases", funcListKnowledgeBases)
 		api.POST("/knowledge-bases", funcCreateKnowledgeBase)
@@ -82,9 +84,13 @@ func registerRoutes(h *server.Hertz) {
 		v1.POST("/chat/completions", funcOpenAIChatCompletions)
 	}
 
-	// 前端静态资源
+	// 前端静态资源与页面路由，支持直接访问和刷新
 	h.GET("/", funcFrontIndex)
 	h.HEAD("/", funcFrontIndex)
+	for _, page := range []string{"/login", "/agents", "/agents/:id", "/knowledge", "/api-keys"} {
+		h.GET(page, funcFrontIndex)
+		h.HEAD(page, funcFrontIndex)
+	}
 	h.GET("/assets/*filepath", funcFrontAsset)
 }
 

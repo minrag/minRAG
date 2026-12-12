@@ -16,7 +16,7 @@
 | --- | --- |
 | Go | `go.mod` 使用 `go 1.27`，构建基线 `1.27.4`。SQLite 构建启用 CGO 并安装 C 编译器 |
 | Go 直接依赖 | `gitee.com/chunanyong/zorm v1.8.7`、`github.com/cloudwego/hertz v0.10.6`、`github.com/mattn/go-sqlite3 v1.14.53`、`github.com/lib/pq v1.12.3`、`github.com/golang-jwt/jwt/v5 v5.3.0`、`golang.org/x/crypto v0.60.0`、`gopkg.in/yaml.v3 v3.0.1` |
-| 前端工具链 | Node.js `22.22.0`、npm `10.9.4`。锁文件版本为 React 与 React DOM `19.3.1`、TypeScript `6.0.3`、Vite `8.4.2`、React Vite 插件 `6.3.1`、Tailwind CSS 与其 Vite 插件 `4.3.5`、shadcn `4.24.1`、AI Elements 运行时 `@shadcn/react` `0.3.1` 与 `cn` `0.5.2` |
+| 前端工具链 | Node.js `22.22.0`、npm `10.9.4`。锁文件版本为 React 与 React DOM `19.3.1`、TypeScript `6.0.3`、Vite `8.4.2`、React Vite 插件 `6.3.1`、Tailwind CSS 与其 Vite 插件 `4.3.5`、shadcn `4.24.1`、AI Elements 运行时 `@shadcn/react` `0.3.1` 与 `cn` `0.5.2`、Markdown 渲染 `streamdown` `2.8.2` |
 | Codex App Server | Windows x86_64 独立版 。其他环境使用对应平台的构建 |
 | MarkItDown | Office 转换可选依赖。Docker 使用 Python 3.12 和 minRAG MarkItDown 仓库提交 `c57a934fb7cd9852afa04cadd9d4180f68738756` |
 
@@ -183,6 +183,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `POST /auth/login` 与 `GET /auth/me` | 登录提交 `{email,password}`，返回 `{token,expires_at}`。当前用户返回 `{id,email,system_role}` |
 | `GET /models` | 返回激活的模型预设。展示字段为 `id`、`name`、`model`（映射 `model_name`）、`reasoning_effort`、`service_tier`、`status` |
 | `GET /agents`、`POST /agents`、`PATCH /agents/{id}`、`DELETE /agents/{id}` | 列表、创建、修改、归档。输入 `name`、`instructions`、可空的 `skill`、`model_id`。默认模型由空引用表示 |
+| `POST /agents/{id}/attachments` 与 `DELETE /agents/{id}/attachments/{attachment}` | 上传或删除对话附件。上传使用 `multipart/form-data` 的 `file` 字段，单文件最多 10 MiB，返回 `id`、`name`、`path`、`media_type`、`size`、`image` |
 | `GET /knowledge-bases`、`POST /knowledge-bases`、`PATCH /knowledge-bases/{id}`、`DELETE /knowledge-bases/{id}` | 列表、创建、改名、归档。创建输入只有 `name` |
 | `GET /knowledge-bases/{id}/files` 与 `POST /knowledge-bases/{id}/files` | 文件元数据列表。上传使用 `multipart/form-data` 的 `file` 字段 |
 | `GET /knowledge-bases/{id}/files/{file}` 与 `DELETE /knowledge-bases/{id}/files/{file}` | 按文件 ID 下载原件或删除 |
@@ -190,7 +191,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `PUT /agents/{id}/knowledge-bases/{kb}` 与 `DELETE /agents/{id}/knowledge-bases/{kb}` | 关联或解除关联自有知识库 |
 | `GET /agents/{id}/conversations` 与 `POST /agents/{id}/conversations` | 列出会话和创建会话。创建提交 `{title}`，返回 `{id,title}` |
 | `GET /agents/{id}/conversations/{conversation}/messages` | 按创建时间、ID 返回 `id`、`role`、`content`、`created_at` |
-| `POST /agents/{id}/conversations/{conversation}/turns` | 提交 `{content}`，非空且最多 512 KiB。浏览器使用 `Accept: text/event-stream`，其他调用方可取得 `202` 和任务状态 |
+| `POST /agents/{id}/conversations/{conversation}/turns` | 提交 `{content, attachment_ids}`。`content` 最多 512 KiB；无附件时非空，有附件时可为空；附件最多 8 个。浏览器使用 `Accept: text/event-stream`，其他调用方可取得 `202` 和任务状态 |
 | `GET /agents/{id}/conversations/{conversation}/turns` | 查询当前排队或执行中的任务 |
 | `GET /agents/{id}/runs/{run}` 与 `DELETE /agents/{id}/runs/{run}` | 查询单任务或取消任务 |
 | `GET /api-keys`、`POST /api-keys`、`DELETE /api-keys/{id}` | 列表、创建、撤销。创建提交 `{name}`，返回 `{id,key}` |
@@ -209,7 +210,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 2. 每个回合启动一个使用 stdio 的 App Server 子进程，`cwd` 为当前 Agent 的绝对路径，`CODEX_HOME` 为部署级绝对路径。把 `models` 的基址、模型名和可选 API Key 传给子进程，provider 使用 `wire_api = "responses"`。`settings.proxy` 非空时为子进程注入 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`，并保留本机 `NO_PROXY` 以便访问回环兼容代理。子进程结束后回收管道和进程。
 3. 按行读取 JSON-RPC。连接先发送 `initialize` 请求，再发送 `initialized` 通知。用请求 ID 匹配响应，按 thread/turn ID 消费通知，正确处理 `turn/start` 响应到达前的回合通知。
 4. 第一次对话调用 `thread/start`，续聊调用 `thread/resume`。持久会话的 thread ID 源自当前用户、Agent、会话对应的数据库记录。创建和恢复都传入经校验的 `cwd`、Agent 指令、模型、审批与沙箱参数。核对 App Server 返回的 thread ID 和实际工作目录。
-5. `turn/start` 显式传入 thread ID、cwd、文本、`approvalPolicy: "never"` 和来自 `settings.sandbox_policy`、`settings.network_access` 的 `sandboxPolicy`（默认 `{type: "dangerFullAccess", networkAccess: true}`，可配置为 `readOnly` 或 `workspaceWrite`）。可选推理强度传作 `effort`，可选服务档位传给 thread。审批始终固定为 `never`；默认沙箱最宽松且允许网络访问，模型可执行命令或写入文件，仅限受控部署。拒绝客户端传入执行目录或权限参数。
+5. `turn/start` 显式传入 thread ID、cwd、文本（含附件文件说明）、图片（`localImage` 输入项）、`approvalPolicy: "never"` 和来自 `settings.sandbox_policy`、`settings.network_access` 的 `sandboxPolicy`（默认 `{type: "dangerFullAccess", networkAccess: true}`，可配置为 `readOnly` 或 `workspaceWrite`）。可选推理强度传作 `effort`，可选服务档位传给 thread。审批始终固定为 `never`；默认沙箱最宽松且允许网络访问，模型可执行命令或写入文件，仅限受控部署。拒绝客户端传入执行目录或权限参数。
 6. 处理 `item/agentMessage/delta`、`item/reasoning/summaryTextDelta`、`item/started`/`item/completed` 中的 reasoning 与工具项、`turn/completed`。持续向客户端投递文本与推理增量及工具步骤，完成后保存最终文本、item ID、thread ID 和 turn ID。未完成、空回复、超时或进程异常转换为任务错误。回复大小上限 10 MiB。诊断信息提供请求阶段及错误码，API 只返回可公开的信息。 [Codex App Server 协议指南](https://learn.chatgpt.com/docs/app-server)
 
 自定义模型在 App Server 配置中使用 provider ID `minrag`。基线传入下列配置，`BASE_URL` 和 `MODEL_NAME` 必须按 TOML 字符串转义。仅在模型配置了 API Key 时添加 `model_providers.minrag.env_key = "MINRAG_CODEX_API_KEY"`，实际值经环境变量传入。Go 使用独立参数和 `exec.CommandContext` 启动子进程。
@@ -234,6 +235,8 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 
 每个 Agent 的系统 Skill 保存在自身工作目录的 `.codex/skills/minrag-agent/SKILL.md`。创建或修改 Agent 后，以及每次任务调用 App Server 前，服务端按 `agents.skill` 重写该文件；清空 Skill 时移除整个 `minrag-agent` 目录。Skill 由 Codex 按工作目录发现，与全局 `CODEX_HOME` 的 Skill 相互独立。
 
+对话附件保存在 Agent 工作目录的 `.minrag/uploads/`，每个附件使用随机 ID 保存原件和同名 `.json` 元数据。图片按 `localImage` 输入项交给 App Server，其他文件在回合文本中附带相对路径，由 Agent 按需读取。单个附件最多 10 MiB，每条消息最多 8 个；服务端校验附件归属、路径边界、普通文件和大小。用户消息保留 `📎 文件名` 作为展示记录。
+
 ### 6.3 队列、持久化和流
 
 - 每个会话独立 FIFO；同一会话的回合严格串行，不同会话可并行。OpenAI 兼容接口的临时请求按 Agent 串行。每个 Agent 同时最多执行 20 个回合，全局最多同时执行 100 个回合。进程内原子登记任务并保存 `agent_runs` 台账，每个 Agent 与全局的排队及运行总容量均为 500，超出返回 `429`。
@@ -255,7 +258,7 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 1. 解析数据库配置路径，准备 `minragdatadir` 并连接已初始化的库。
 2. 读取 `settings.id = 'default-setting'`，检查 JWT 密钥长度与 Codex 可执行路径，并将未结束任务标记为中断。
 3. 使用 `server_port`、`base_path`、`max_request_body_size` 与固定 Keep-Alive 初始化 Hertz，注册业务路由及只读静态资源路由。
-4. `GET /` 与 `HEAD /` 提供 `minragdatadir/front/index.html`，HTML 使用 `Cache-Control: no-cache`。`assets/:file` 只提供构建目录中合法的静态文件，哈希资源可长时缓存。构建产物缺失时首页返回 `503`，模型或 App Server 配置缺失时由对应任务入口明确反馈。
+4. `GET /`、`HEAD /` 以及 `/login`、`/agents`、`/agents/:id`、`/knowledge`、`/api-keys` 提供 `minragdatadir/front/index.html`，HTML 使用 `Cache-Control: no-cache`，并按 `base_path` 注入 `<base href>`，使页面路由可直接访问和刷新。`assets/:file` 只提供构建目录中合法的静态文件，哈希资源可长时缓存。构建产物缺失时首页返回 `503`，模型或 App Server 配置缺失时由对应任务入口明确反馈。
 5. 资产、接口与部署子路径同源。默认访问 `http://localhost:738/`，自定义 `base_path` 使用对应的带尾斜杠入口。诊断工作区“无法启动对话”时先检查 turn 接口 HTTP 状态、后端 `message`、可执行文件路径、Agent 工作目录、模型启用状态和 Responses 服务配置。
 
 ## 9. Web 前端规范
@@ -273,16 +276,16 @@ npx shadcn@4.24.1 add message bubble message-scroller attachment checkbox trace 
 ```
 
 - `vite.config.ts` 使用 `base: "./"`，`build.outDir` 指向 `../minragdatadir/front`，`emptyOutDir: true` 替换构建产物。开发服务器将 `/api` 和 `/v1` 代理到 `http://127.0.0.1:738`。部署时浏览器按当前页面路径解析 `api/v1/` 并使用同源请求，支持 `base_path`。
-- 登录后按 `minrag-token` 保存浏览器会话，启动时调用 `/auth/me` 恢复当前用户，退出时清除会话。常规 API 统一处理 JSON 响应与空体 `204`。文件上传使用 `FormData`，下载携带认证头。
+- 页面地址使用同源路径：`/`、`/agents`、`/agents/<agentID>`、`/knowledge`、`/api-keys` 与 `/login`，支持直接访问和刷新。服务端按 `base_path` 注入 `<base href>`，浏览器据此解析 `api/v1/` 和 `assets/` 相对地址；前端路由拦截站内导航并使用 History API 更新地址。登录后按 `minrag-token` 保存浏览器会话，启动时调用 `/auth/me` 恢复当前用户，退出时清除会话。常规 API 统一处理 JSON 响应与空体 `204`。文件上传使用 `FormData`，下载携带认证头。
 - 使用 `fetch` 发带 Authorization 的 POST SSE。解析跨数据块的事件，按任务 ID 合并流式草稿，完成后以持久消息为准。错误先显示后端 `message`，后端缺少说明时补 HTTP 状态。请求失败时保留输入并允许重试。
 - 浏览器 UI 验证脚本位于 `front/tests/chat-ui.mjs`，覆盖回复逐步增长、连续发送后输入区可见和页面运行错误。运行前先启动服务，并临时安装 `playwright-core`：`npm --prefix front install --no-save playwright-core@1.66.0`，然后执行 `npm --prefix front run test:ui`。
 
 ### 9.2 界面与交互
 
-- **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色可用 `#f8f8f5`、卡片与弹层用 `#ffffff`、侧栏用 `#fcfcfa`、主文字用 `#1d2635`、边框用 `#e0e4e7`、操作强调色用 `#365692`。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。
+- **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色、卡片与弹层、侧栏均使用 `#ffffff`，主文字使用深石板色（`oklch(0.129 0.042 264.695)`），边框使用浅灰（`oklch(0.929 0.013 255.508)`），操作强调色使用深石板色（`oklch(0.208 0.042 265.755)`），与 shadcn-admin 的中性 slate 配色一致。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。
 - 按钮、表单、输入、弹窗、下拉、标签页、卡片、提示、确认及空状态均复用 shadcn/ui。业务布局组合这些组件。移动端用 Sheet 导航和单列布局，桌面用侧栏和内容区。可见控件应有明确用途，统一提供载入、空列表、错误和禁用反馈。
 - 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。Agent 工作区支持创建、改名、修改系统提示词和系统 Skill、选择模型、归档、关联知识库；工作区包含会话列表、对话区和文件视图。知识库支持创建、改名、归档、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
-- 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。不同会话可同时发送，每个会话独立维护流式草稿、思考摘要、工具步骤与取消状态；同一会话的回合仍按顺序执行。刷新后读取数据库消息。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble`、`Trace` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。思考摘要和工具步骤使用 `Trace` 折叠展示，仅保留当前运行过程，刷新后以数据库消息为准。
+- 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。输入区提供附件和图片按钮、待发送附件预览与移除、拖入或粘贴图片，附件随回合提交。不同会话可同时发送，每个会话独立维护流式草稿、思考摘要、工具步骤与取消状态；同一会话的回合仍按顺序执行。刷新后读取数据库消息。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区参照主流大模型聊天界面：内容居中并限制宽度，助手消息带头像且以无气泡正文展示，用户消息使用右侧气泡，日期分隔使用小标签，消息时间显示到秒，输入区为居中的圆角组合框。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble`、`Trace` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。助手消息和流式草稿使用 Streamdown 渲染 GFM Markdown（按 shadcn AI Elements 的 `MessageResponse` 模式封装为 `front/src/components/ui/message-response.tsx`），用户消息保留纯文本；`index.css` 引入 `streamdown/styles.css` 并用 `@source` 扫描 `node_modules/streamdown/dist/*.js`。思考摘要和工具步骤使用 `Trace` 折叠展示，仅保留当前运行过程，刷新后以数据库消息为准。
 
 ## 10. 安装、构建与启动
 

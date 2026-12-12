@@ -54,23 +54,57 @@ func funcCreateTurn(ctx context.Context, c *app.RequestContext) {
 	}
 
 	var body struct {
-		Content string `json:"content"`
+		Content       string   `json:"content"`
+		AttachmentIds []string `json:"attachment_ids"`
 	}
 	if err := c.BindJSON(&body); err != nil {
 		retError(c, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	content := strings.TrimSpace(body.Content)
-	if content == "" {
-		retError(c, http.StatusBadRequest, "content cannot be empty")
-		return
-	}
 	if len(content) > maxTurnContentSize {
 		retError(c, http.StatusBadRequest, "content is too large")
 		return
 	}
+	if len(body.AttachmentIds) > maxChatAttachments {
+		retError(c, http.StatusBadRequest, "too many attachments")
+		return
+	}
+	if content == "" && len(body.AttachmentIds) == 0 {
+		retError(c, http.StatusBadRequest, "content or attachment is required")
+		return
+	}
 
-	task := newRunTask(agent, conversation, userId, content, false)
+	attachments := make([]chatAttachment, 0, len(body.AttachmentIds))
+	if len(body.AttachmentIds) > 0 {
+		agentDir, dirErr := agentAbsoluteDir(agent)
+		if dirErr != nil {
+			retError(c, http.StatusInternalServerError, "agent directory is not available")
+			return
+		}
+		seen := make(map[string]struct{}, len(body.AttachmentIds))
+		for _, attachmentId := range body.AttachmentIds {
+			attachmentId = strings.TrimSpace(attachmentId)
+			if attachmentId == "" {
+				retError(c, http.StatusBadRequest, "attachment id is required")
+				return
+			}
+			if _, exists := seen[attachmentId]; exists {
+				continue
+			}
+			seen[attachmentId] = struct{}{}
+			attachment, loadErr := loadChatAttachment(agentDir, attachmentId)
+			if loadErr != nil {
+				retError(c, http.StatusBadRequest, "attachment not found")
+				return
+			}
+			attachments = append(attachments, attachment)
+		}
+	}
+
+	task := newRunTask(agent, conversation, userId, buildChatAttachmentDisplay(content, attachments), false)
+	task.attachments = attachments
+	task.inputContent = buildChatAttachmentInput(content, attachments)
 	if err := enqueueRun(task); err != nil {
 		if errors.Is(err, errQueueFull) {
 			retError(c, http.StatusTooManyRequests, "run queue is full")

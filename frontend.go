@@ -19,22 +19,47 @@ package main
 
 import (
 	"context"
+	"html"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/cloudwego/hertz/pkg/app"
 )
 
-// funcFrontIndex 返回前端首页
+// funcFrontIndex 返回前端首页，并注入部署根路径对应的 <base> 标签
 func funcFrontIndex(ctx context.Context, c *app.RequestContext) {
 	indexPath := filepath.Join(frontDir, "index.html")
 	if !pathExist(indexPath) {
 		c.String(http.StatusServiceUnavailable, "frontend build not found, run npm --prefix front run build")
 		return
 	}
+	content, err := os.ReadFile(indexPath)
+	if err != nil {
+		c.String(http.StatusServiceUnavailable, "read frontend index failed")
+		return
+	}
+
+	baseHref := settings.BasePath
+	if baseHref == "/" {
+		baseHref = ""
+	}
+	baseHref += "/"
+	rendered := strings.Replace(
+		string(content),
+		"<head>",
+		`<head>`+"\n    "+`<base href="`+html.EscapeString(baseHref)+`">`,
+		1,
+	)
+
 	c.Response.Header.Set("Cache-Control", "no-cache")
-	c.File(indexPath)
+	c.Response.Header.Set("Content-Type", "text/html; charset=utf-8")
+	if c.IsHead() {
+		c.SetStatusCode(http.StatusOK)
+		return
+	}
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(rendered))
 }
 
 // funcFrontAsset 返回前端构建产物中的静态资源

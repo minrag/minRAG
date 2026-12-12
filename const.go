@@ -62,6 +62,10 @@ const (
 	defaultTimeoutSeconds = 7200
 	// 单个回合的输入上限 512KiB
 	maxTurnContentSize = 512 << 10
+	// 单个聊天附件上限 10MiB
+	maxChatAttachmentSize = 10 << 20
+	// 单条消息的附件数量上限
+	maxChatAttachments = 8
 	// App Server 回复大小上限 10MiB
 	maxCodexReplySize = 10 << 20
 	// OpenAI 兼容接口的输入文本上限 1MiB

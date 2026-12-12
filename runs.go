@@ -65,6 +65,8 @@ type runTask struct {
 	conversation Conversation
 	userId       string
 	content      string
+	inputContent string
+	attachments  []chatAttachment
 	ephemeral    bool
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -636,6 +638,9 @@ func executeRun(task *runTask) {
 	knowledgeContext := buildKnowledgeContext(dbCtx, agent, task.userId)
 
 	input := task.content
+	if task.inputContent != "" {
+		input = task.inputContent
+	}
 	if knowledgeContext != "" {
 		input = knowledgeContext + "\n\n" + input
 	}
@@ -659,6 +664,15 @@ func executeRun(task *runTask) {
 		finishRunError(task, "agent skill is not available: "+err.Error())
 		return
 	}
+	imagePaths := make([]string, 0, len(task.attachments))
+	for _, attachment := range task.attachments {
+		if !attachment.Image {
+			continue
+		}
+		if abs, err := chatAttachmentAbsolutePath(dir, attachment.Path); err == nil {
+			imagePaths = append(imagePaths, abs)
+		}
+	}
 	result, err := runCodexTurn(task.ctx, codexTurnRequest{
 		Executable:       codexExecutablePath,
 		Standalone:       settings.CodexStandalone,
@@ -668,6 +682,7 @@ func executeRun(task *runTask) {
 		Instructions:     agent.Instructions,
 		ThreadID:         conversation.AppServerThreadId,
 		Input:            input,
+		ImagePaths:       imagePaths,
 		Timeout:          runTimeout(),
 		OnDelta:          task.emitDelta,
 		OnReasoningDelta: task.emitReasoningDelta,

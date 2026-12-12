@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
-import { Bot, Loader2, MoreHorizontal, Plus, Trash2 } from "lucide-react"
+import { ArrowUpRight, Bot, Loader2, MoreHorizontal, Plus, Search, Trash2 } from "lucide-react"
 import { toast } from "sonner"
+import { PageHeader } from "@/components/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -36,6 +37,7 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
   const [skill, setSkill] = useState("")
   const [modelId, setModelId] = useState("default")
   const [saving, setSaving] = useState(false)
+  const [query, setQuery] = useState("")
 
   async function refresh() {
     const [agentList, modelList] = await Promise.all([api.agents(), api.models()])
@@ -100,18 +102,43 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
   }
 
   const modelNames = new Map(models.map((model) => [model.id, model.name]))
+  const keyword = query.trim().toLowerCase()
+  const filteredAgents = keyword
+    ? agents.filter(
+        (agent) =>
+          agent.name.toLowerCase().includes(keyword) ||
+          agent.instructions.toLowerCase().includes(keyword),
+      )
+    : agents
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+    <div className="animate-fade-up mx-auto flex w-full max-w-7xl flex-col gap-6">
+      <PageHeader
+        eyebrow="Agents"
+        title="智能体"
+        description="每个智能体都是独立项目：拥有自己的工作目录、系统提示词、Skill 与会话。"
+        icon={Bot}
+        actions={
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="size-4" />
+            新建智能体
+          </Button>
+        }
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">智能体</h2>
-          <p className="text-sm text-muted-foreground">每个智能体拥有独立的工作目录与会话。</p>
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute inset-s-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索智能体或提示词…"
+            className="bg-card ps-9"
+          />
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="size-4" />
-          新建智能体
-        </Button>
+        <Badge variant="outline" className="rounded-full px-3 py-1">
+          {filteredAgents.length} 个项目
+        </Badge>
       </div>
 
       {loading ? (
@@ -120,14 +147,14 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
         </div>
       ) : agents.length === 0 ? (
         <Card>
-          <CardContent className="py-10">
+          <CardContent className="py-12">
             <Empty>
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <Bot />
                 </EmptyMedia>
                 <EmptyTitle>还没有智能体</EmptyTitle>
-                <EmptyDescription>创建一个智能体，设置名称、指令和模型。</EmptyDescription>
+                <EmptyDescription>创建一个项目，设置名称、系统提示词和模型。</EmptyDescription>
               </EmptyHeader>
               <Button onClick={() => setCreateOpen(true)}>
                 <Plus className="size-4" />
@@ -136,20 +163,34 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
             </Empty>
           </CardContent>
         </Card>
+      ) : filteredAgents.length === 0 ? (
+        <Card>
+          <CardContent className="py-12 text-center text-sm text-muted-foreground">
+            没有找到匹配的智能体。
+          </CardContent>
+        </Card>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {agents.map((agent) => (
-            <Card key={agent.id} className="transition-colors hover:border-primary/30">
-              <CardHeader className="flex flex-row items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <CardTitle className="truncate text-base">{agent.name}</CardTitle>
-                  <CardDescription className="mt-1 line-clamp-2">
-                    {agent.instructions || "未设置指令"}
-                  </CardDescription>
+          {filteredAgents.map((agent) => (
+            <Card
+              key={agent.id}
+              className="group transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <CardHeader className="flex flex-row items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary/15 to-primary/5 text-primary ring-1 ring-primary/10">
+                    <Bot className="size-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <CardTitle className="truncate text-base">{agent.name}</CardTitle>
+                    <CardDescription className="mt-1 line-clamp-2 min-h-10 leading-relaxed">
+                      {agent.instructions || "未设置系统提示词"}
+                    </CardDescription>
+                  </div>
                 </div>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="shrink-0">
+                    <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground">
                       <MoreHorizontal className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -162,12 +203,13 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
                   </DropdownMenuContent>
                 </DropdownMenu>
               </CardHeader>
-              <CardContent className="flex items-center justify-between gap-2">
-                <Badge variant="outline">
+              <CardContent className="flex items-center justify-between gap-2 pt-1">
+                <Badge variant="secondary" className="max-w-[70%] truncate rounded-full">
                   {modelNames.get(agent.model_id) ?? "默认模型"}
                 </Badge>
                 <Button variant="ghost" size="sm" onClick={() => onOpenAgent(agent)}>
                   进入
+                  <ArrowUpRight className="size-3.5" />
                 </Button>
               </CardContent>
             </Card>

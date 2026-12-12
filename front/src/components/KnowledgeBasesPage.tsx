@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
-import { Download, FileText, Library, Loader2, MoreHorizontal, Plus, Trash2, Upload } from "lucide-react"
+import { Download, FileText, Library, Loader2, MoreHorizontal, Plus, Search, Trash2, Upload } from "lucide-react"
 import { toast } from "sonner"
+import { PageHeader } from "@/components/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -34,6 +35,7 @@ export function KnowledgeBasesPage() {
   const [name, setName] = useState("")
   const [renameName, setRenameName] = useState("")
   const [saving, setSaving] = useState(false)
+  const [query, setQuery] = useState("")
 
   const refresh = useCallback(async () => {
     const kbList = await api.knowledgeBases()
@@ -100,17 +102,39 @@ export function KnowledgeBasesPage() {
     }
   }
 
+  const keyword = query.trim().toLowerCase()
+  const filteredKnowledgeBases = keyword
+    ? knowledgeBases.filter((kb) => kb.name.toLowerCase().includes(keyword))
+    : knowledgeBases
+
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+    <div className="animate-fade-up mx-auto flex w-full max-w-7xl flex-col gap-6">
+      <PageHeader
+        eyebrow="Knowledge"
+        title="知识库"
+        description="统一管理本地文件与 Office 转换结果，关联到 Agent 后进入回合上下文。"
+        icon={Library}
+        actions={
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="size-4" />
+            新建知识库
+          </Button>
+        }
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">知识库</h2>
-          <p className="text-sm text-muted-foreground">统一管理上传文件与 Office 转换结果。</p>
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute inset-s-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索知识库…"
+            className="bg-card ps-9"
+          />
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="size-4" />
-          新建知识库
-        </Button>
+        <Badge variant="outline" className="rounded-full px-3 py-1">
+          {filteredKnowledgeBases.length} 个知识库
+        </Badge>
       </div>
 
       {loading ? (
@@ -119,7 +143,7 @@ export function KnowledgeBasesPage() {
         </div>
       ) : knowledgeBases.length === 0 ? (
         <Card>
-          <CardContent className="py-10">
+          <CardContent className="py-12">
             <Empty>
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -135,18 +159,32 @@ export function KnowledgeBasesPage() {
             </Empty>
           </CardContent>
         </Card>
+      ) : filteredKnowledgeBases.length === 0 ? (
+        <Card>
+          <CardContent className="py-12 text-center text-sm text-muted-foreground">
+            没有找到匹配的知识库。
+          </CardContent>
+        </Card>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {knowledgeBases.map((kb) => (
-            <Card key={kb.id}>
-              <CardHeader className="flex flex-row items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <CardTitle className="truncate text-base">{kb.name}</CardTitle>
-                  <CardDescription className="mt-1">本地文件与 Office 转换结果</CardDescription>
+          {filteredKnowledgeBases.map((kb) => (
+            <Card
+              key={kb.id}
+              className="group transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
+            >
+              <CardHeader className="flex flex-row items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/15 to-emerald-500/5 text-emerald-700 ring-1 ring-emerald-500/10">
+                    <Library className="size-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <CardTitle className="truncate text-base">{kb.name}</CardTitle>
+                    <CardDescription className="mt-1">本地文件与 Office 转换结果</CardDescription>
+                  </div>
                 </div>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon">
+                    <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground">
                       <MoreHorizontal className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
@@ -167,10 +205,13 @@ export function KnowledgeBasesPage() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </CardHeader>
-              <CardContent className="flex items-center justify-end gap-2">
+              <CardContent className="flex items-center justify-between gap-2 pt-1">
+                <Badge variant="secondary" className="rounded-full">
+                  <FileText className="size-3" />
+                  本地资料
+                </Badge>
                 <Button variant="ghost" size="sm" onClick={() => setFilesTarget(kb)}>
-                  <FileText className="size-4" />
-                  文件
+                  管理文件
                 </Button>
               </CardContent>
             </Card>
