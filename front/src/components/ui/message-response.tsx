@@ -11,7 +11,7 @@ function MessageResponse({
   return (
     <Streamdown
       className={cn(
-        "w-full text-sm leading-7 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+        "w-full space-y-1.5 text-sm leading-relaxed [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown=list-item]]:py-0.5",
         className,
       )}
       {...props}

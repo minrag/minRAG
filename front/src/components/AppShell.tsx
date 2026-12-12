@@ -32,7 +32,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Separator } from "@/components/ui/separator"
 import {
   Sidebar,
   SidebarContent,
@@ -47,7 +46,6 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   SidebarRail,
-  SidebarSeparator,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
@@ -182,7 +180,7 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
   return (
     <SidebarProvider defaultOpen>
       <Sidebar collapsible="icon" variant="sidebar">
-        <SidebarHeader className="pt-3">
+        <SidebarHeader className="h-16 shrink-0 justify-center border-b border-sidebar-border/80 px-2 py-0">
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton size="lg" className="gap-3" asChild>
@@ -199,8 +197,6 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarHeader>
-
-        <SidebarSeparator />
 
         <SidebarContent>
           <SidebarGroup>
@@ -254,7 +250,6 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
       <SidebarInset className="h-svh min-w-0 overflow-hidden">
         <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-3 border-b border-border/80 bg-background/85 px-4 backdrop-blur-xl md:px-6">
           <SidebarTrigger className="-ms-1" />
-          <Separator orientation="vertical" className="h-5" />
           <Breadcrumb className="min-w-0">
             <BreadcrumbList>
               <BreadcrumbItem className="hidden sm:block">
