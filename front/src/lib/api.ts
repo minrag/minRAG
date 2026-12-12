@@ -79,12 +79,24 @@ export type Message = {
   created_at: string
 }
 
+export type RunStep = {
+  id: string
+  kind: string
+  title?: string
+  detail?: string
+  status: string
+}
+
 export type RunEvent = {
   id: string
   state: "queued" | "running" | "completed" | "failed" | "cancelled" | string
   delta?: string
   text?: string
   error?: string
+  reasoning_delta?: string
+  reasoning?: string
+  step?: RunStep
+  steps?: RunStep[]
 }
 
 export type ActiveRun = { id: string; state: string; error?: string }

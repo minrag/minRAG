@@ -31,8 +31,8 @@ CREATE TABLE IF NOT EXISTS settings (
  approval_policy TEXT NOT NULL DEFAULT 'never', sandbox_policy TEXT NOT NULL DEFAULT 'read-only',
  provider_config_ref TEXT NOT NULL DEFAULT ''
 );
-INSERT INTO models (id, name, model_name, base_url, api_key)
-VALUES ('default-model', '全局默认模型', 'DeepSeek-V4.1-Flash-1017', 'https://api.moark.com/v1', '')
+INSERT INTO models (id, name, model_name, base_url, api_key, reasoning_effort)
+VALUES ('default-model', '全局默认模型', 'DeepSeek-V4.1-Flash-1017', 'https://api.moark.com/v1', '', 'high')
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO settings (id, server_port, timeout, jwttoken_key, jwt_secret, base_path, proxy, max_request_body_size,
  codex_executable, codex_standalone, markitdown, app_server_version, codex_home, default_model_id, approval_policy, sandbox_policy, provider_config_ref)

@@ -50,6 +50,20 @@ func initRuntimeSettings(ctx context.Context) error {
 	}
 	settings = setting
 
+	approvalPolicy, err := normalizeApprovalPolicy(settings.ApprovalPolicy)
+	if err != nil {
+		return err
+	}
+	settings.ApprovalPolicy = approvalPolicy
+	sandboxPolicy, err := normalizeSandboxPolicy(settings.SandboxPolicy)
+	if err != nil {
+		return err
+	}
+	settings.SandboxPolicy = sandboxPolicy
+	if sandboxPolicy != "read-only" {
+		FuncLogError(ctx, fmt.Errorf("settings.sandbox_policy=%s 已放宽, 模型可以执行命令或写入文件", sandboxPolicy))
+	}
+
 	if len(settings.JwtSecret) < 32 {
 		return errors.New("settings.jwt_secret 长度必须不小于 32 字节")
 	}
@@ -103,6 +117,30 @@ func initRuntimeSettings(ctx context.Context) error {
 
 	markitdownPath = strings.TrimSpace(settings.Markitdown)
 	return nil
+}
+
+// normalizeApprovalPolicy 校验审批策略
+func normalizeApprovalPolicy(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "never":
+		return "never", nil
+	default:
+		return "", fmt.Errorf("settings.approval_policy 当前只支持 never")
+	}
+}
+
+// normalizeSandboxPolicy 校验沙箱策略
+func normalizeSandboxPolicy(value string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "read-only", "readonly":
+		return "read-only", nil
+	case "workspace-write", "workspacewrite":
+		return "workspace-write", nil
+	case "danger-full-access", "dangerfullaccess":
+		return "danger-full-access", nil
+	default:
+		return "", fmt.Errorf("settings.sandbox_policy 不支持: %s", value)
+	}
 }
 
 // normalizeBasePath 规范化基础路径

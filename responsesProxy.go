@@ -235,13 +235,23 @@ func patchSSEEvent(event string, data []byte) []byte {
 			return data
 		}
 		var itemType string
-		if json.Unmarshal(item["type"], &itemType) != nil || itemType != "message" {
+		if json.Unmarshal(item["type"], &itemType) != nil {
 			return data
 		}
-		if _, exists := item["content"]; exists {
+		switch itemType {
+		case "message":
+			if _, exists := item["content"]; exists {
+				return data
+			}
+			item["content"] = json.RawMessage("[]")
+		case "reasoning":
+			if _, exists := item["summary"]; exists {
+				return data
+			}
+			item["summary"] = json.RawMessage("[]")
+		default:
 			return data
 		}
-		item["content"] = json.RawMessage("[]")
 		itemRaw, err := json.Marshal(item)
 		if err != nil {
 			return data

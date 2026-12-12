@@ -120,7 +120,7 @@ database:
 | Codex 数据目录 | `codex_home` | `minragdatadir/codex-app-server/codex-home` | 新回合读取 |
 | 全局默认模型 | `default_model_id` | `default-model` | 新回合读取 |
 | 审批策略 | `approval_policy` | `never` | 基线由后端固定为 `never` |
-| 沙箱策略 | `sandbox_policy` | `read-only` | 基线由后端固定为 `read-only` |
+| 沙箱策略 | `sandbox_policy` | `read-only` | 默认只读；可设为 `workspace-write` 或 `danger-full-access`，重启后生效。放宽后模型可执行命令或写入文件 |
 | Provider 配置引用 | `provider_config_ref` | 空字符串 | 存储预留字段，运行连接参数来自 `models` |
 
 Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管理 JWT 的有效期为 24 小时。
@@ -134,7 +134,8 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `model_name` | `DeepSeek-V4.1-Flash-1017` |
 | `base_url` | `https://api.moark.com/v1` |
 | `api_key` | 空字符串，由部署方录入实际值 |
-| `reasoning_effort`、`service_tier` | 空字符串 |
+| `reasoning_effort` | `high` |
+| `service_tier` | 空字符串 |
 | `status` | `1` |
 
 从 `agents.model_profile_id` 选择 Agent 指定的模型。该值为空时读取 `settings.default_model_id`。一次回合从选中的同一条激活模型记录取得全部连接参数。`base_url` 使用支持 Responses API 的 HTTP(S) 基址，例如以 `/v1` 结尾的地址。校验模型名非空，基址含有效主机，拒绝 URL 中的用户信息、查询参数和片段。配置修改对新执行的回合生效。模型 API Key 通过 App Server 子进程环境变量 `MINRAG_CODEX_API_KEY` 注入，模型列表与报错均隐藏凭据。
@@ -208,8 +209,8 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 2. 每个回合启动一个使用 stdio 的 App Server 子进程，`cwd` 为当前 Agent 的绝对路径，`CODEX_HOME` 为部署级绝对路径。把 `models` 的基址、模型名和可选 API Key 传给子进程，provider 使用 `wire_api = "responses"`。子进程结束后回收管道和进程。
 3. 按行读取 JSON-RPC。连接先发送 `initialize` 请求，再发送 `initialized` 通知。用请求 ID 匹配响应，按 thread/turn ID 消费通知，正确处理 `turn/start` 响应到达前的回合通知。
 4. 第一次对话调用 `thread/start`，续聊调用 `thread/resume`。持久会话的 thread ID 源自当前用户、Agent、会话对应的数据库记录。创建和恢复都传入经校验的 `cwd`、Agent 指令、模型、审批与沙箱参数。核对 App Server 返回的 thread ID 和实际工作目录。
-5. `turn/start` 显式传入 thread ID、cwd、文本、`approvalPolicy: "never"` 和 `sandboxPolicy: {type: "readOnly", networkAccess: false}`。可选推理强度传作 `effort`，可选服务档位传给 thread。基线禁用交互审批、shell、补丁、Web 搜索、插件和 MCP，拒绝客户端传入执行目录或权限参数。
-6. 处理 `item/agentMessage/delta`、`item/completed`、`turn/completed`。持续向客户端投递增量，完成后保存最终文本、item ID、thread ID 和 turn ID。未完成、空回复、超时或进程异常转换为任务错误。回复大小上限 2 MiB。诊断信息提供请求阶段及错误码，API 只返回可公开的信息。 [Codex App Server 协议指南](https://learn.chatgpt.com/docs/app-server)
+5. `turn/start` 显式传入 thread ID、cwd、文本、`approvalPolicy: "never"` 和来自 `settings.sandbox_policy` 的 `sandboxPolicy`（默认 `{type: "readOnly", networkAccess: false}`，可配置为 `workspaceWrite` 或 `dangerFullAccess`）。可选推理强度传作 `effort`，可选服务档位传给 thread。审批始终固定为 `never`；默认沙箱禁用 shell、补丁、Web 搜索、插件和 MCP，放宽沙箱后模型可执行命令或写入文件，仅限受控部署。拒绝客户端传入执行目录或权限参数。
+6. 处理 `item/agentMessage/delta`、`item/reasoning/summaryTextDelta`、`item/started`/`item/completed` 中的 reasoning 与工具项、`turn/completed`。持续向客户端投递文本与推理增量及工具步骤，完成后保存最终文本、item ID、thread ID 和 turn ID。未完成、空回复、超时或进程异常转换为任务错误。回复大小上限 2 MiB。诊断信息提供请求阶段及错误码，API 只返回可公开的信息。 [Codex App Server 协议指南](https://learn.chatgpt.com/docs/app-server)
 
 自定义模型在 App Server 配置中使用 provider ID `minrag`。基线传入下列配置，`BASE_URL` 和 `MODEL_NAME` 必须按 TOML 字符串转义。仅在模型配置了 API Key 时添加 `model_providers.minrag.env_key = "MINRAG_CODEX_API_KEY"`，实际值经环境变量传入。Go 使用独立参数和 `exec.CommandContext` 启动子进程。
 
@@ -223,7 +224,7 @@ base_url = "BASE_URL"
 wire_api = "responses"
 ```
 
-模型服务的 Responses 流事件若缺少标准字段（例如 `response.output_item.added.item.content`），minRAG 会在回环地址启动一次性兼容代理，补齐字段后再交给 App Server，避免增量事件被丢弃。代理只监听 `127.0.0.1`，不记录请求体和凭据。
+模型服务的 Responses 流事件若缺少标准字段（例如消息项的 `response.output_item.added.item.content`、推理项的 `item.summary`），minRAG 会在回环地址启动一次性兼容代理，补齐字段后再交给 App Server，避免文本或推理增量被丢弃。代理只监听 `127.0.0.1`，不记录请求体和凭据。
 
 ### 6.2 全局 CODEX_HOME 与 Agent 目录
 
@@ -235,7 +236,7 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 
 - 每个 Agent 独立 FIFO，所有会话和兼容接口调用共用其队列。同一个 Agent 同时最多执行一个回合，不同 Agent 可并行。进程内原子登记任务并保存 `agent_runs` 台账，排队及运行总容量为 100，超出返回 `429`。
 - 工作区发送消息时选择现有会话，首次发送可先创建应用会话。入队后开始执行，重新验证 Agent、目录、会话与模型，保存用户消息，再调用 App Server。成功后在同一事务中写入 assistant 消息与 run 结束状态。
-- 应用 SSE 使用 `data: <JSON>\n\n`，JSON 包含 `id`、`state` 与可选 `delta`、`text`、`error`。状态为 `queued`、`running`、`completed`、`failed` 或 `cancelled`。执行期间发送心跳，终态后发送 `data: [DONE]`。应用内 SSE 断开后任务继续执行，刷新后可重新查询消息与活动任务。
+- 应用 SSE 使用 `data: <JSON>\n\n`，JSON 包含 `id`、`state` 与可选 `delta`、`text`、`error`、`reasoning_delta`、`reasoning`、`step`、`steps`。推理摘要和工具步骤仅用于当前运行过程展示，不写入消息记录，刷新后以持久消息为准。状态为 `queued`、`running`、`completed`、`failed` 或 `cancelled`。执行期间发送心跳，终态后发送 `data: [DONE]`。应用内 SSE 断开后任务继续执行，刷新后可重新查询消息与活动任务。
 - 取消对运行上下文生效，终止相关子进程。服务重启后将未完成任务标记为中断，保留已保存的消息，用户可以继续原会话。App Server 历史存在时从对应 thread 恢复，恢复失败时保留应用历史并反馈错误。
 
 ## 7. 知识库与文件转换
@@ -265,7 +266,7 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 
 ```powershell
 npx shadcn@4.24.1 add alert avatar badge button card dialog dropdown-menu empty field input input-group item label scroll-area select separator sheet sonner tabs textarea tooltip
-npx shadcn@4.24.1 add message bubble message-scroller attachment checkbox
+npx shadcn@4.24.1 add message bubble message-scroller attachment checkbox trace collapsible
 ```
 
 - `vite.config.ts` 使用 `base: "./"`，`build.outDir` 指向 `../minragdatadir/front`，`emptyOutDir: true` 替换构建产物。开发服务器将 `/api` 和 `/v1` 代理到 `http://127.0.0.1:738`。部署时浏览器按当前页面路径解析 `api/v1/` 并使用同源请求，支持 `base_path`。
@@ -278,7 +279,7 @@ npx shadcn@4.24.1 add message bubble message-scroller attachment checkbox
 - **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色可用 `#f8f8f5`、卡片与弹层用 `#ffffff`、侧栏用 `#fcfcfa`、主文字用 `#1d2635`、边框用 `#e0e4e7`、操作强调色用 `#365692`。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。
 - 按钮、表单、输入、弹窗、下拉、标签页、卡片、提示、确认及空状态均复用 shadcn/ui。业务布局组合这些组件。移动端用 Sheet 导航和单列布局，桌面用侧栏和内容区。可见控件应有明确用途，统一提供载入、空列表、错误和禁用反馈。
 - 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。Agent 工作区支持创建、改名、修改指令、选择模型、归档、关联资料；工作区包含会话列表、对话区和文件视图。知识库支持创建、改名、归档、分类、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
-- 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。刷新后读取数据库消息。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。
+- 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。刷新后读取数据库消息。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble`、`Trace` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。思考摘要和工具步骤使用 `Trace` 折叠展示，仅保留当前运行过程，刷新后以数据库消息为准。
 
 ## 10. 安装、构建与启动
 
@@ -304,7 +305,7 @@ Docker 部署从已构建的前端产物打包，运行目录为 `/app`。容器
 | 连接配置 | 默认从 `minragdatadir/config.yaml` 读取 `database`。文件缺失时使用 SQLite 默认连接。自定义配置路径和连接字段可生效，错误的 YAML 返回明确的启动错误 |
 | 数据库写法 | Go SQL 使用 Finder，主表、联表与子查询均引用表名常量，动态值使用占位符绑定。新增记录使用 zorm 结构体插入。共享知识库重复关联和并发关联均只保留一行，接口返回 `204` |
 | Windows 启动 | `codex_executable` 留空，约定位置的独立版可用。测试管理员登录后，创建 Agent 自动得到 `codex-app-server/agents/<agentID>` |
-| 对话 | 真实 App Server 连接配置的 Responses 服务，首条消息收到增量与终态，刷新可见历史，第二条消息恢复同一 thread。验证取消、超时、服务重启和缺失配置反馈 |
+| 对话 | 真实 App Server 连接配置的 Responses 服务，首条消息收到增量与终态，刷新可见历史，第二条消息恢复同一 thread。验证取消、超时、服务重启和缺失配置反馈；模型支持推理时展示思考摘要，工具步骤按状态展示 |
 | Agent 隔离 | 两个 Agent 目录和会话独立，同一 Agent 任务按序、不同 Agent 可并发。用两个用户验证跨用户 API 及越界文件访问被拒绝。单独验证实际 App Server 沙箱限制其他 Agent 路径的读取与写入 |
 | 数据目录 | 创建两个 Agent 时各自获得正确的工作目录。目录归属和规范化路径检查有效，越界路径及符号链接重定向均被拒绝 |
 | 知识库 | 验证三种归属、绑定、上传和下载。Office 文件生成 Markdown。验证上传大小限制、转换失败、越权下载与上下文读取上限 |

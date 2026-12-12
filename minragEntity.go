@@ -238,7 +238,7 @@ type Setting struct {
 	// ApprovalPolicy 审批策略,后端固定为 never
 	ApprovalPolicy string `column:"approval_policy" json:"approval_policy"`
 
-	// SandboxPolicy 沙箱策略,后端固定为 read-only
+	// SandboxPolicy 沙箱策略,默认 read-only,可通过 settings 放宽
 	SandboxPolicy string `column:"sandbox_policy" json:"sandbox_policy"`
 
 	// ProviderConfigRef Provider 配置引用,存储预留字段

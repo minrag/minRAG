@@ -36,13 +36,26 @@ const (
 	runStateCancelled = "cancelled"
 )
 
+// runStep 回合中的工具执行步骤
+type runStep struct {
+	Id     string `json:"id"`
+	Kind   string `json:"kind"`
+	Title  string `json:"title,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	Status string `json:"status"`
+}
+
 // runEvent SSE 推送事件
 type runEvent struct {
-	Id    string `json:"id"`
-	State string `json:"state"`
-	Delta string `json:"delta,omitempty"`
-	Text  string `json:"text,omitempty"`
-	Error string `json:"error,omitempty"`
+	Id             string    `json:"id"`
+	State          string    `json:"state"`
+	Delta          string    `json:"delta,omitempty"`
+	Text           string    `json:"text,omitempty"`
+	Error          string    `json:"error,omitempty"`
+	ReasoningDelta string    `json:"reasoning_delta,omitempty"`
+	Reasoning      string    `json:"reasoning,omitempty"`
+	Step           *runStep  `json:"step,omitempty"`
+	Steps          []runStep `json:"steps,omitempty"`
 }
 
 // runTask 一次排队执行的任务
@@ -59,6 +72,8 @@ type runTask struct {
 	state        string
 	text         string
 	errText      string
+	reasoning    string
+	steps        []runStep
 	cancelReason string
 	subs         map[chan runEvent]struct{}
 	done         chan struct{}
@@ -101,7 +116,14 @@ func newRunTask(agent Agent, conversation Conversation, userId string, content s
 func (task *runTask) subscribe() chan runEvent {
 	ch := make(chan runEvent, 256)
 	task.mu.Lock()
-	snapshot := runEvent{Id: task.run.Id, State: task.state, Text: task.text, Error: task.errText}
+	snapshot := runEvent{
+		Id:        task.run.Id,
+		State:     task.state,
+		Text:      task.text,
+		Error:     task.errText,
+		Reasoning: task.reasoning,
+		Steps:     cloneRunSteps(task.steps),
+	}
 	terminal := task.state == runStateCompleted || task.state == runStateFailed || task.state == runStateCancelled
 	if !terminal {
 		task.subs[ch] = struct{}{}
@@ -138,6 +160,107 @@ func (task *runTask) emitDelta(delta string) {
 	}
 }
 
+// emitReasoningDelta 广播推理摘要增量
+func (task *runTask) emitReasoningDelta(delta string) {
+	task.mu.Lock()
+	if task.state == runStateQueued {
+		task.state = runStateRunning
+	}
+	task.reasoning += delta
+	subs := make([]chan runEvent, 0, len(task.subs))
+	for ch := range task.subs {
+		subs = append(subs, ch)
+	}
+	task.mu.Unlock()
+	event := runEvent{Id: task.run.Id, State: runStateRunning, ReasoningDelta: delta}
+	for _, ch := range subs {
+		select {
+		case ch <- event:
+		default:
+		}
+	}
+}
+
+// setReasoning 用完整推理摘要替换已累积内容
+func (task *runTask) setReasoning(text string) {
+	task.mu.Lock()
+	if task.state == runStateQueued {
+		task.state = runStateRunning
+	}
+	task.reasoning = text
+	subs := make([]chan runEvent, 0, len(task.subs))
+	for ch := range task.subs {
+		subs = append(subs, ch)
+	}
+	task.mu.Unlock()
+	if text == "" {
+		return
+	}
+	event := runEvent{Id: task.run.Id, State: runStateRunning, Reasoning: text}
+	for _, ch := range subs {
+		select {
+		case ch <- event:
+		default:
+		}
+	}
+}
+
+// emitStep 新增或更新工具步骤
+func (task *runTask) emitStep(step runStep) {
+	task.mu.Lock()
+	if task.state == runStateQueued {
+		task.state = runStateRunning
+	}
+	index := -1
+	for i := range task.steps {
+		if task.steps[i].Id == step.Id {
+			index = i
+			break
+		}
+	}
+	if index >= 0 {
+		existing := task.steps[index]
+		if step.Kind != "" {
+			existing.Kind = step.Kind
+		}
+		if step.Title != "" {
+			existing.Title = step.Title
+		}
+		if step.Detail != "" {
+			existing.Detail = step.Detail
+		}
+		if step.Status != "" {
+			existing.Status = step.Status
+		}
+		task.steps[index] = existing
+		step = existing
+	} else {
+		task.steps = append(task.steps, step)
+	}
+	subs := make([]chan runEvent, 0, len(task.subs))
+	for ch := range task.subs {
+		subs = append(subs, ch)
+	}
+	task.mu.Unlock()
+	event := runEvent{Id: task.run.Id, State: runStateRunning, Step: &step}
+	for _, ch := range subs {
+		select {
+		case ch <- event:
+		default:
+		}
+	}
+}
+
+// cloneRunSteps 复制步骤列表,避免并发读写
+func cloneRunSteps(steps []runStep) []runStep {
+	if len(steps) == 0 {
+		return nil
+	}
+	cloned := make([]runStep, len(steps))
+	copy(cloned, steps)
+	return cloned
+}
+
 // finish 标记任务结束并广播终态
 func (task *runTask) finish(state string, text string, errText string) {
 	task.finishOnce.Do(func() {
@@ -153,7 +276,14 @@ func (task *runTask) finish(state string, text string, errText string) {
 		}
 		task.subs = make(map[chan runEvent]struct{})
 		task.mu.Unlock()
-		event := runEvent{Id: task.run.Id, State: state, Text: text, Error: errText}
+		event := runEvent{
+			Id:        task.run.Id,
+			State:     state,
+			Text:      text,
+			Error:     errText,
+			Reasoning: task.reasoning,
+			Steps:     cloneRunSteps(task.steps),
+		}
 		for _, ch := range subs {
 			select {
 			case ch <- event:
@@ -385,16 +515,27 @@ func executeRun(task *runTask) {
 		return
 	}
 	result, err := runCodexTurn(task.ctx, codexTurnRequest{
-		Executable:   codexExecutablePath,
-		Standalone:   settings.CodexStandalone,
-		CodexHome:    codexHomePath,
-		Cwd:          dir,
-		Model:        model,
-		Instructions: agent.Instructions,
-		ThreadID:     conversation.AppServerThreadId,
-		Input:        input,
-		Timeout:      runTimeout(),
-		OnDelta:      task.emitDelta,
+		Executable:       codexExecutablePath,
+		Standalone:       settings.CodexStandalone,
+		CodexHome:        codexHomePath,
+		Cwd:              dir,
+		Model:            model,
+		Instructions:     agent.Instructions,
+		ThreadID:         conversation.AppServerThreadId,
+		Input:            input,
+		Timeout:          runTimeout(),
+		OnDelta:          task.emitDelta,
+		OnReasoningDelta: task.emitReasoningDelta,
+		OnReasoning:      task.setReasoning,
+		OnStep: func(step codexStep) {
+			task.emitStep(runStep{
+				Id:     step.Id,
+				Kind:   step.Kind,
+				Title:  step.Title,
+				Detail: step.Detail,
+				Status: step.Status,
+			})
+		},
 	})
 	if err != nil {
 		task.mu.Lock()

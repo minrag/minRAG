@@ -2,19 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
   Bot,
+  BrainCircuit,
   Copy,
   Download,
   FileText,
+  ListTodo,
   Loader2,
   MessageSquarePlus,
   MoreHorizontal,
   Paperclip,
   RefreshCw,
+  Search,
   Send,
   Settings,
   Square,
+  Terminal,
   Trash2,
   User,
+  Wrench,
 } from "lucide-react"
 import { toast } from "sonner"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -56,6 +61,16 @@ import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@/components/ui/trace"
+import {
   api,
   postTurnStream,
   type ActiveRun,
@@ -65,6 +80,7 @@ import {
   type KnowledgeFileMeta,
   type Message as ChatMessage,
   type ModelProfile,
+  type RunStep,
 } from "@/lib/api"
 
 function isTerminal(state: string) {
@@ -91,6 +107,8 @@ export function AgentWorkspace({
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(null)
   const [input, setInput] = useState("")
   const [draft, setDraft] = useState("")
+  const [reasoning, setReasoning] = useState("")
+  const [steps, setSteps] = useState<RunStep[]>([])
   const [streaming, setStreaming] = useState(false)
   const [error, setError] = useState("")
   const [loadingMessages, setLoadingMessages] = useState(false)
@@ -163,8 +181,12 @@ export function AgentWorkspace({
       setMessages([])
       setConversationKbs([])
       setActiveRun(null)
+      setReasoning("")
+      setSteps([])
       return
     }
+    setReasoning("")
+    setSteps([])
     void loadMessages(conversation.id)
     void refreshActiveRun(conversation.id)
     api
@@ -223,6 +245,8 @@ export function AgentWorkspace({
     setError("")
     setStreaming(true)
     setInput("")
+    setReasoning("")
+    setSteps([])
     const optimistic: ChatMessage = {
       id: `local-${Date.now()}`,
       role: "user",
@@ -250,6 +274,18 @@ export function AgentWorkspace({
             sawDelta = true
             draftText += event.delta
             setDraft(draftText)
+          }
+          if (event.reasoning_delta) {
+            setReasoning((previous) => previous + (event.reasoning_delta ?? ""))
+          }
+          if (event.reasoning !== undefined) {
+            setReasoning(event.reasoning)
+          }
+          if (event.step) {
+            setSteps((previous) => upsertRunStep(previous, event.step as RunStep))
+          }
+          if (event.steps) {
+            setSteps(event.steps)
           }
           if (event.state === "queued") {
             setActiveRun({ id: event.id, state: event.state })
@@ -481,7 +517,7 @@ export function AgentWorkspace({
                           </Empty>
                         </div>
                       ) : (
-                        messages.map((message) => (
+                        messages.map((message, index) => (
                           <MessageScrollerItem key={message.id} messageId={message.id}>
                             <Message align={message.role === "user" ? "end" : "start"}>
                               <MessageAvatar>
@@ -495,6 +531,12 @@ export function AgentWorkspace({
                                 <MessageHeader>
                                   {message.role === "user" ? "我" : currentAgent.name}
                                 </MessageHeader>
+                                {index === messages.length - 1 &&
+                                message.role === "assistant" &&
+                                !streaming &&
+                                !activeRun ? (
+                                  <AgentTrace reasoning={reasoning} steps={steps} streaming={false} />
+                                ) : null}
                                 <Bubble
                                   variant={message.role === "user" ? "default" : "muted"}
                                   align={message.role === "user" ? "end" : "start"}
@@ -519,7 +561,7 @@ export function AgentWorkspace({
                           </MessageScrollerItem>
                         ))
                       )}
-                      {draft ? (
+                      {draft || streaming || activeRun ? (
                         <MessageScrollerItem>
                           <Message align="start">
                             <MessageAvatar>
@@ -527,32 +569,28 @@ export function AgentWorkspace({
                             </MessageAvatar>
                             <MessageContent>
                               <MessageHeader>{currentAgent.name}</MessageHeader>
-                              <Bubble variant="muted">
-                                <BubbleContent className="whitespace-pre-wrap">
-                                  {draft}
-                                  {streaming ? (
-                                    <span className="ml-1 inline-block animate-pulse">▍</span>
-                                  ) : null}
-                                </BubbleContent>
-                              </Bubble>
-                            </MessageContent>
-                          </Message>
-                        </MessageScrollerItem>
-                      ) : null}
-                      {!draft && (streaming || activeRun) ? (
-                        <MessageScrollerItem>
-                          <Message align="start">
-                            <MessageAvatar>
-                              <Bot className="size-4" />
-                            </MessageAvatar>
-                            <MessageContent>
-                              <MessageHeader>{currentAgent.name}</MessageHeader>
-                              <Bubble variant="muted">
-                                <BubbleContent className="flex items-center gap-2 text-muted-foreground">
-                                  <Loader2 className="size-3.5 animate-spin" />
-                                  正在生成回复…
-                                </BubbleContent>
-                              </Bubble>
+                              <AgentTrace
+                                reasoning={reasoning}
+                                steps={steps}
+                                streaming={streaming || activeRun !== null}
+                              />
+                              {draft ? (
+                                <Bubble variant="muted">
+                                  <BubbleContent className="whitespace-pre-wrap">
+                                    {draft}
+                                    {streaming ? (
+                                      <span className="ml-1 inline-block animate-pulse">▍</span>
+                                    ) : null}
+                                  </BubbleContent>
+                                </Bubble>
+                              ) : (
+                                <Bubble variant="muted">
+                                  <BubbleContent className="flex items-center gap-2 text-muted-foreground">
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                    正在生成回复…
+                                  </BubbleContent>
+                                </Bubble>
+                              )}
                             </MessageContent>
                           </Message>
                         </MessageScrollerItem>
@@ -811,6 +849,87 @@ export function AgentWorkspace({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+function upsertRunStep(steps: RunStep[], next: RunStep): RunStep[] {
+  const index = steps.findIndex((step) => step.id === next.id)
+  if (index < 0) {
+    return [...steps, next]
+  }
+  const merged = { ...steps[index], ...next }
+  return steps.map((step, current) => (current === index ? merged : step))
+}
+
+function traceStepIcon(step: RunStep) {
+  if (step.title?.includes("命令")) return <Terminal className="size-4" />
+  if (step.title?.includes("搜索")) return <Search className="size-4" />
+  if (step.title?.includes("文件")) return <FileText className="size-4" />
+  if (step.title?.includes("计划")) return <ListTodo className="size-4" />
+  return <Wrench className="size-4" />
+}
+
+function AgentTrace({
+  reasoning,
+  steps,
+  streaming,
+}: {
+  reasoning: string
+  steps: RunStep[]
+  streaming: boolean
+}) {
+  if (!reasoning && steps.length === 0) {
+    return null
+  }
+  return (
+    <div className="w-full max-w-full rounded-xl border border-border/70 bg-muted/20 px-3 py-2">
+      <Trace>
+        {reasoning ? (
+          <TraceCollapsible defaultOpen={streaming}>
+            <TraceCollapsibleTrigger>
+              <TraceLine status={streaming ? "running" : undefined}>
+                <TraceIcon>
+                  <BrainCircuit className="size-4" />
+                </TraceIcon>
+                <TraceTitle>思考过程</TraceTitle>
+                <TraceDescription>{streaming ? "进行中" : "已完成"}</TraceDescription>
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+            <TraceCollapsibleContent>
+              <div className="whitespace-pre-wrap text-xs leading-relaxed">{reasoning}</div>
+            </TraceCollapsibleContent>
+          </TraceCollapsible>
+        ) : null}
+        {steps.map((step) => (
+          <TraceCollapsible key={step.id} defaultOpen={step.status === "running"}>
+            <TraceCollapsibleTrigger>
+              <TraceLine
+                status={
+                  step.status === "failed"
+                    ? "error"
+                    : step.status === "running"
+                      ? "running"
+                      : undefined
+                }
+              >
+                <TraceIcon>{traceStepIcon(step)}</TraceIcon>
+                <TraceTitle>{step.title || "执行步骤"}</TraceTitle>
+                <TraceDescription>
+                  {step.status === "failed" ? "失败" : step.status === "running" ? "进行中" : "完成"}
+                </TraceDescription>
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+            {step.detail ? (
+              <TraceCollapsibleContent>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">
+                  {step.detail}
+                </pre>
+              </TraceCollapsibleContent>
+            ) : null}
+          </TraceCollapsible>
+        ))}
+      </Trace>
     </div>
   )
 }

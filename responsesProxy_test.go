@@ -40,6 +40,20 @@ func TestPatchSSEEventAddsMessageContent(t *testing.T) {
 	}
 }
 
+// TestPatchSSEEventAddsReasoningSummary 补齐 reasoning item 缺失的 summary
+func TestPatchSSEEventAddsReasoningSummary(t *testing.T) {
+	data := []byte(`{"type":"response.output_item.added","item":{"type":"reasoning","id":"rs1","status":"in_progress"},"output_index":0}`)
+	patched := patchSSEEvent("response.output_item.added", data)
+	if !bytes.Contains(patched, []byte(`"summary":[]`)) {
+		t.Fatalf("未补齐 summary: %s", patched)
+	}
+
+	compliant := []byte(`{"type":"response.output_item.added","item":{"type":"reasoning","id":"rs1","summary":[]}}`)
+	if !bytes.Equal(patchSSEEvent("response.output_item.added", compliant), compliant) {
+		t.Fatal("标准 reasoning 事件被意外修改")
+	}
+}
+
 // TestPatchSSEEventAddsDoneText 补齐 output_text.done 缺失的 text
 func TestPatchSSEEventAddsDoneText(t *testing.T) {
 	data := []byte(`{"type":"response.output_text.done","delta":"hello","item_id":"m1"}`)
