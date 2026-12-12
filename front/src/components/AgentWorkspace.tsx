@@ -103,7 +103,6 @@ export function AgentWorkspace({
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [linkedKbs, setLinkedKbs] = useState<{ id: string; name: string }[]>([])
   const [allKbs, setAllKbs] = useState<KnowledgeBase[]>([])
-  const [conversationKbs, setConversationKbs] = useState<{ id: string; name: string }[]>([])
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(null)
   const [input, setInput] = useState("")
   const [draft, setDraft] = useState("")
@@ -121,12 +120,12 @@ export function AgentWorkspace({
   const [linkSelection, setLinkSelection] = useState<string[]>([])
   const [settingsName, setSettingsName] = useState(agent.name)
   const [settingsInstructions, setSettingsInstructions] = useState(agent.instructions)
+  const [settingsSkill, setSettingsSkill] = useState(agent.skill)
   const [settingsModel, setSettingsModel] = useState(agent.model_id || "default")
   const [saving, setSaving] = useState(false)
   const revealTimerRef = useRef<number | null>(null)
 
   const linkedIds = useMemo(() => new Set(linkedKbs.map((kb) => kb.id)), [linkedKbs])
-  const sharedKbs = useMemo(() => allKbs.filter((kb) => kb.type === "shared"), [allKbs])
 
   const loadMessages = useCallback(
     async (conversationId: string) => {
@@ -179,7 +178,6 @@ export function AgentWorkspace({
   useEffect(() => {
     if (!conversation) {
       setMessages([])
-      setConversationKbs([])
       setActiveRun(null)
       setReasoning("")
       setSteps([])
@@ -189,11 +187,7 @@ export function AgentWorkspace({
     setSteps([])
     void loadMessages(conversation.id)
     void refreshActiveRun(conversation.id)
-    api
-      .conversationKnowledgeBases(currentAgent.id, conversation.id)
-      .then(setConversationKbs)
-      .catch(() => setConversationKbs([]))
-  }, [conversation, currentAgent.id, loadMessages, refreshActiveRun])
+  }, [conversation, loadMessages, refreshActiveRun])
 
   useEffect(() => {
     return () => {
@@ -357,12 +351,14 @@ export function AgentWorkspace({
       await api.updateAgent(currentAgent.id, {
         name: settingsName.trim(),
         instructions: settingsInstructions,
+        skill: settingsSkill,
         model_id: settingsModel === "default" ? "" : settingsModel,
       })
       const updated: Agent = {
         ...currentAgent,
         name: settingsName.trim(),
         instructions: settingsInstructions,
+        skill: settingsSkill,
         model_id: settingsModel === "default" ? "" : settingsModel,
       }
       setCurrentAgent(updated)
@@ -668,17 +664,17 @@ export function AgentWorkspace({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-medium">关联资料</h3>
-                      <p className="text-xs text-muted-foreground">Agent 专属、会话专属及已绑定的共享知识库。</p>
+                      <p className="text-xs text-muted-foreground">已关联到当前 Agent 的知识库。</p>
                     </div>
                     <Button variant="outline" size="sm" onClick={() => {
                       setLinkSelection(linkedKbs.map((kb) => kb.id))
                       setLinkOpen(true)
                     }}>
                       <Paperclip className="size-4" />
-                      关联共享知识库
+                      关联知识库
                     </Button>
                   </div>
-                  {[...conversationKbs, ...linkedKbs].length === 0 ? (
+                  {linkedKbs.length === 0 ? (
                     <Empty>
                       <EmptyHeader>
                         <EmptyMedia variant="icon">
@@ -690,11 +686,8 @@ export function AgentWorkspace({
                     </Empty>
                   ) : (
                     <div className="flex flex-col gap-3">
-                      {conversationKbs.map((kb) => (
-                        <KnowledgeBasePreview key={`conv-${kb.id}`} kb={kb} label="会话专属" />
-                      ))}
                       {linkedKbs.map((kb) => (
-                        <KnowledgeBasePreview key={`linked-${kb.id}`} kb={kb} label="共享" />
+                        <KnowledgeBasePreview key={kb.id} kb={kb} label="知识库" />
                       ))}
                     </div>
                   )}
@@ -723,11 +716,21 @@ export function AgentWorkspace({
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="ws-instructions">指令</FieldLabel>
+                <FieldLabel htmlFor="ws-instructions">系统提示词</FieldLabel>
                 <Textarea
                   id="ws-instructions"
                   value={settingsInstructions}
                   onChange={(event) => setSettingsInstructions(event.target.value)}
+                  rows={5}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="ws-skill">系统 Skill（SKILL.md）</FieldLabel>
+                <Textarea
+                  id="ws-skill"
+                  value={settingsSkill}
+                  onChange={(event) => setSettingsSkill(event.target.value)}
+                  placeholder="可选。保存为 Agent 工作目录下的 .codex/skills/minrag-agent/SKILL.md"
                   rows={5}
                 />
               </Field>
@@ -764,14 +767,14 @@ export function AgentWorkspace({
       <Dialog open={linkOpen} onOpenChange={setLinkOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>关联共享知识库</DialogTitle>
-            <DialogDescription>只能绑定当前用户拥有的共享知识库。</DialogDescription>
+            <DialogTitle>关联知识库</DialogTitle>
+            <DialogDescription>选择当前用户拥有的知识库关联到该 Agent。</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2 py-4">
-            {sharedKbs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">还没有共享知识库。</p>
+            {allKbs.length === 0 ? (
+              <p className="text-sm text-muted-foreground">还没有知识库。</p>
             ) : (
-              sharedKbs.map((kb) => (
+              allKbs.map((kb) => (
                 <label
                   key={kb.id}
                   className="flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm"

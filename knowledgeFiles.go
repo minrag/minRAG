@@ -321,44 +321,20 @@ func truncateUTF8(data []byte, limit int) []byte {
 }
 
 // buildKnowledgeContext 组装回合授权参考资料
-func buildKnowledgeContext(ctx context.Context, agent Agent, conversation Conversation, userId string) string {
+func buildKnowledgeContext(ctx context.Context, agent Agent, userId string) string {
 	knowledgeBases := make(map[string]KnowledgeBase)
 
-	// 绑定到 Agent 的共享知识库
+	// 绑定到 Agent 的知识库
 	boundIds := make([]string, 0)
 	finder := zorm.NewSelectFinder(tableAgentKnowledgeBasesName, "knowledge_base_id").Append(
 		"WHERE agent_id=? AND owner_user_id=?", agent.Id, userId)
 	if err := zorm.Query(ctx, finder, &boundIds, nil); err == nil {
 		for _, knowledgeBaseId := range boundIds {
 			kb, err := findKnowledgeBaseForUser(ctx, knowledgeBaseId, userId)
-			if err != nil || kb.Status != 1 || kb.Type != "shared" {
+			if err != nil || kb.Status != 1 {
 				continue
 			}
 			knowledgeBases[kb.Id] = kb
-		}
-	}
-
-	// Agent 专属知识库
-	agentFinder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append(
-		"WHERE owner_user_id=? AND status=1 AND type=? AND agent_id=? AND conversation_id=?",
-		userId, "agent", agent.Id, "")
-	agentKnowledgeBases := make([]KnowledgeBase, 0)
-	if err := zorm.Query(ctx, agentFinder, &agentKnowledgeBases, nil); err == nil {
-		for _, kb := range agentKnowledgeBases {
-			knowledgeBases[kb.Id] = kb
-		}
-	}
-
-	// 会话专属知识库
-	if conversation.Id != "" {
-		conversationFinder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append(
-			"WHERE owner_user_id=? AND status=1 AND type=? AND agent_id=? AND conversation_id=?",
-			userId, "conversation", agent.Id, conversation.Id)
-		conversationKnowledgeBases := make([]KnowledgeBase, 0)
-		if err := zorm.Query(ctx, conversationFinder, &conversationKnowledgeBases, nil); err == nil {
-			for _, kb := range conversationKnowledgeBases {
-				knowledgeBases[kb.Id] = kb
-			}
 		}
 	}
 

@@ -8,7 +8,7 @@ minRAG is a compact agent workspace. Each user owns multiple agents; every agent
 
 - Multi-user, multi-agent, multi-conversation. One FIFO queue per agent, different agents run concurrently.
 - A single deployment-level `CODEX_HOME`; every agent gets its own `cwd` under `minragdatadir/codex-app-server/agents/<agentID>`.
-- Knowledge bases support shared, agent-specific and conversation-specific scopes. Office files can be converted with MarkItDown.
+- Knowledge bases are stored locally and owned by users; agents reference them through explicit links. Office files can be converted with MarkItDown.
 - OpenAI-compatible `/v1/models` and `/v1/chat/completions`, authenticated with application API keys.
 - SQLite by default, PostgreSQL supported with the same schema.
 

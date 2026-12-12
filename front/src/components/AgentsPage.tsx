@@ -33,6 +33,7 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
   const [archiveTarget, setArchiveTarget] = useState<Agent | null>(null)
   const [name, setName] = useState("")
   const [instructions, setInstructions] = useState("")
+  const [skill, setSkill] = useState("")
   const [modelId, setModelId] = useState("default")
   const [saving, setSaving] = useState(false)
 
@@ -68,12 +69,14 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
       const agent = await api.createAgent({
         name: name.trim(),
         instructions,
+        skill,
         model_id: modelId === "default" ? "" : modelId,
       })
       toast.success("智能体已创建")
       setCreateOpen(false)
       setName("")
       setInstructions("")
+      setSkill("")
       setModelId("default")
       await refresh()
       onOpenAgent(agent)
@@ -191,13 +194,23 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="agent-instructions">指令</FieldLabel>
+                <FieldLabel htmlFor="agent-instructions">系统提示词</FieldLabel>
                 <Textarea
                   id="agent-instructions"
                   value={instructions}
                   onChange={(event) => setInstructions(event.target.value)}
                   placeholder="描述智能体的角色和工作方式"
                   rows={4}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="agent-skill">系统 Skill（SKILL.md）</FieldLabel>
+                <Textarea
+                  id="agent-skill"
+                  value={skill}
+                  onChange={(event) => setSkill(event.target.value)}
+                  placeholder="可选。保存为 Agent 工作目录下的 .codex/skills/minrag-agent/SKILL.md"
+                  rows={5}
                 />
               </Field>
               <Field>

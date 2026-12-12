@@ -40,7 +40,7 @@ const (
 	tableAgentsName = "agents"
 	// knowledge_bases 知识库表
 	tableKnowledgeBasesName = "knowledge_bases"
-	// agent_knowledge_bases Agent 与共享知识库关联表
+	// agent_knowledge_bases Agent 与知识库关联表
 	tableAgentKnowledgeBasesName = "agent_knowledge_bases"
 	// conversations 会话表
 	tableConversationsName = "conversations"
@@ -265,8 +265,11 @@ type Agent struct {
 	// Name 名称
 	Name string `column:"name" json:"name"`
 
-	// Instructions 指令
+	// Instructions 系统提示词
 	Instructions string `column:"instructions" json:"instructions"`
+
+	// Skill Agent 专属 SKILL.md 内容
+	Skill string `column:"skill" json:"skill"`
 
 	// RootPath 工作目录,相对于 minragdatadir
 	RootPath string `column:"root_path" json:"root_path"`
@@ -404,15 +407,6 @@ type KnowledgeBase struct {
 	// Status 状态 禁用/归档(0),活跃(1)
 	Status int `column:"status" json:"status"`
 
-	// Type 归属类型: shared, agent, conversation
-	Type string `column:"type" json:"type"`
-
-	// AgentId 所属 Agent
-	AgentId string `column:"agent_id" json:"agent_id"`
-
-	// ConversationId 所属会话
-	ConversationId string `column:"conversation_id" json:"conversation_id"`
-
 	// Files 文件元数据
 	Files KnowledgeFiles `column:"files" json:"files"`
 }
@@ -427,7 +421,7 @@ func (entity *KnowledgeBase) GetPKColumnName() string {
 	return "id"
 }
 
-// AgentKnowledgeBase Agent 与共享知识库的关联
+// AgentKnowledgeBase Agent 与知识库的关联
 type AgentKnowledgeBase struct {
 	zorm.EntityStruct
 

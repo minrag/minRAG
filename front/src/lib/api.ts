@@ -41,6 +41,7 @@ export type Agent = {
   id: string
   name: string
   instructions: string
+  skill: string
   model_id: string
   status: number
 }
@@ -64,9 +65,6 @@ export type KnowledgeFileMeta = {
 export type KnowledgeBase = {
   id: string
   name: string
-  type: "shared" | "agent" | "conversation" | string
-  agent_id: string
-  conversation_id: string
   status: number
 }
 
@@ -153,10 +151,13 @@ export const api = {
   agents() {
     return request<Agent[]>("GET", "agents")
   },
-  createAgent(body: { name: string; instructions: string; model_id: string }) {
+  createAgent(body: { name: string; instructions: string; skill?: string; model_id: string }) {
     return request<Agent>("POST", "agents", body)
   },
-  updateAgent(id: string, body: { name?: string; instructions?: string; model_id?: string }) {
+  updateAgent(
+    id: string,
+    body: { name?: string; instructions?: string; skill?: string; model_id?: string },
+  ) {
     return request<void>("PATCH", `agents/${id}`, body)
   },
   archiveAgent(id: string) {
@@ -180,12 +181,7 @@ export const api = {
   knowledgeBases() {
     return request<KnowledgeBase[]>("GET", "knowledge-bases")
   },
-  createKnowledgeBase(body: {
-    name: string
-    type: string
-    agent_id?: string
-    conversation_id?: string
-  }) {
+  createKnowledgeBase(body: { name: string }) {
     return request<KnowledgeBase>("POST", "knowledge-bases", body)
   },
   updateKnowledgeBase(id: string, name: string) {
@@ -210,7 +206,7 @@ export const api = {
     return payload.data as KnowledgeFileMeta
   },
   async downloadKnowledgeFile(kbId: string, file: KnowledgeFileMeta) {
-    const response = await fetch(apiUrl(`knowledge-bases/${kbId}/files/${file.id}`), {
+    const response = await fetch(apiUrl(`knowledge-bases/${kbId}/files/${encodeURIComponent(file.id)}`), {
       headers: { Authorization: `Bearer ${auth.token}` },
     })
     if (!response.ok) throw await toApiError(response)
@@ -223,7 +219,7 @@ export const api = {
     URL.revokeObjectURL(url)
   },
   deleteKnowledgeFile(kbId: string, fileId: string) {
-    return request<void>("DELETE", `knowledge-bases/${kbId}/files/${fileId}`)
+    return request<void>("DELETE", `knowledge-bases/${kbId}/files/${encodeURIComponent(fileId)}`)
   },
   agentKnowledgeBases(agentId: string) {
     return request<{ id: string; name: string }[]>("GET", `agents/${agentId}/knowledge-bases`)
@@ -233,12 +229,6 @@ export const api = {
   },
   unbindKnowledgeBase(agentId: string, kbId: string) {
     return request<void>("DELETE", `agents/${agentId}/knowledge-bases/${kbId}`)
-  },
-  conversationKnowledgeBases(agentId: string, conversationId: string) {
-    return request<{ id: string; name: string }[]>(
-      "GET",
-      `agents/${agentId}/conversations/${conversationId}/knowledge-bases`,
-    )
   },
   apiKeys() {
     return request<ApiKeyInfo[]>("GET", "api-keys")

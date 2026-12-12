@@ -8,7 +8,7 @@ minRAG 是一个简洁的智能体工作区。每个用户可以拥有多个智�
 
 - 多用户、多智能体、多会话。每个 Agent 一个 FIFO 队列，不同 Agent 可并发执行。
 - 全部署共用一个 `CODEX_HOME`；每个 Agent 的 `cwd` 为 `minragdatadir/codex-app-server/agents/<agentID>`。
-- 知识库支持共享、Agent 专属、会话专属三种归属，Office 文件可选 MarkItDown 转换。
+- 知识库保存在本地，由用户拥有并通过关联关系供智能体使用。Office 文件可选 MarkItDown 转换。
 - 提供 OpenAI 兼容的 `/v1/models` 与 `/v1/chat/completions`，使用应用 API Key 认证。
 - 默认 SQLite，兼容 PostgreSQL，两套初始化 SQL 保持同一结构。
 

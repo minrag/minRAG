@@ -492,7 +492,7 @@ func executeRun(task *runTask) {
 	}
 
 	// 知识库参考资料
-	knowledgeContext := buildKnowledgeContext(dbCtx, agent, conversation, task.userId)
+	knowledgeContext := buildKnowledgeContext(dbCtx, agent, task.userId)
 
 	input := task.content
 	if knowledgeContext != "" {
@@ -512,6 +512,10 @@ func executeRun(task *runTask) {
 	dir, err := agentAbsoluteDir(agent)
 	if err != nil {
 		finishRunError(task, err.Error())
+		return
+	}
+	if err := writeAgentSkillFile(dir, agent.Skill); err != nil {
+		finishRunError(task, "agent skill is not available: "+err.Error())
 		return
 	}
 	result, err := runCodexTurn(task.ctx, codexTurnRequest{

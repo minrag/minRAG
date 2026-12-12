@@ -21,45 +21,31 @@ import {
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
-import { api, type Agent, type Conversation, type KnowledgeBase, type KnowledgeFileMeta } from "@/lib/api"
-
-function typeLabel(type: string) {
-  if (type === "agent") return "Agent 专属"
-  if (type === "conversation") return "会话专属"
-  return "共享"
-}
+import { api, type KnowledgeBase, type KnowledgeFileMeta } from "@/lib/api"
 
 export function KnowledgeBasesPage() {
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([])
-  const [agents, setAgents] = useState<Agent[]>([])
   const [loading, setLoading] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
   const [renameTarget, setRenameTarget] = useState<KnowledgeBase | null>(null)
   const [archiveTarget, setArchiveTarget] = useState<KnowledgeBase | null>(null)
   const [filesTarget, setFilesTarget] = useState<KnowledgeBase | null>(null)
   const [name, setName] = useState("")
-  const [type, setType] = useState("shared")
-  const [agentId, setAgentId] = useState("")
-  const [conversationId, setConversationId] = useState("")
-  const [agentConversations, setAgentConversations] = useState<Conversation[]>([])
   const [renameName, setRenameName] = useState("")
   const [saving, setSaving] = useState(false)
 
   const refresh = useCallback(async () => {
-    const [kbList, agentList] = await Promise.all([api.knowledgeBases(), api.agents()])
+    const kbList = await api.knowledgeBases()
     setKnowledgeBases(kbList)
-    setAgents(agentList)
   }, [])
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([api.knowledgeBases(), api.agents()])
-      .then(([kbList, agentList]) => {
-        if (cancelled) return
-        setKnowledgeBases(kbList)
-        setAgents(agentList)
+    api
+      .knowledgeBases()
+      .then((kbList) => {
+        if (!cancelled) setKnowledgeBases(kbList)
       })
       .catch((error: unknown) => {
         toast.error(error instanceof Error ? error.message : "加载失败")
@@ -72,42 +58,15 @@ export function KnowledgeBasesPage() {
     }
   }, [])
 
-  useEffect(() => {
-    if (!agentId || (type !== "agent" && type !== "conversation")) {
-      setAgentConversations([])
-      return
-    }
-    let cancelled = false
-    api
-      .conversations(agentId)
-      .then((list) => {
-        if (!cancelled) setAgentConversations(list)
-      })
-      .catch(() => setAgentConversations([]))
-    return () => {
-      cancelled = true
-    }
-  }, [agentId, type])
-
-  const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]))
-
   async function createKnowledgeBase(event: React.FormEvent) {
     event.preventDefault()
     if (!name.trim()) return
     setSaving(true)
     try {
-      await api.createKnowledgeBase({
-        name: name.trim(),
-        type,
-        agent_id: type === "shared" ? "" : agentId,
-        conversation_id: type === "conversation" ? conversationId : "",
-      })
+      await api.createKnowledgeBase({ name: name.trim() })
       toast.success("知识库已创建")
       setCreateOpen(false)
       setName("")
-      setType("shared")
-      setAgentId("")
-      setConversationId("")
       await refresh()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "创建失败")
@@ -167,7 +126,7 @@ export function KnowledgeBasesPage() {
                   <Library />
                 </EmptyMedia>
                 <EmptyTitle>还没有知识库</EmptyTitle>
-                <EmptyDescription>创建共享、Agent 专属或会话专属知识库。</EmptyDescription>
+                <EmptyDescription>创建知识库后上传资料，并在 Agent 中关联使用。</EmptyDescription>
               </EmptyHeader>
               <Button onClick={() => setCreateOpen(true)}>
                 <Plus className="size-4" />
@@ -183,9 +142,7 @@ export function KnowledgeBasesPage() {
               <CardHeader className="flex flex-row items-start justify-between gap-2">
                 <div className="min-w-0">
                   <CardTitle className="truncate text-base">{kb.name}</CardTitle>
-                  <CardDescription className="mt-1">
-                    {kb.agent_id ? agentNames.get(kb.agent_id) ?? "智能体" : "全部智能体"}
-                  </CardDescription>
+                  <CardDescription className="mt-1">本地文件与 Office 转换结果</CardDescription>
                 </div>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -210,8 +167,7 @@ export function KnowledgeBasesPage() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </CardHeader>
-              <CardContent className="flex items-center justify-between gap-2">
-                <Badge variant="secondary">{typeLabel(kb.type)}</Badge>
+              <CardContent className="flex items-center justify-end gap-2">
                 <Button variant="ghost" size="sm" onClick={() => setFilesTarget(kb)}>
                   <FileText className="size-4" />
                   文件
@@ -227,7 +183,7 @@ export function KnowledgeBasesPage() {
           <form onSubmit={createKnowledgeBase}>
             <DialogHeader>
               <DialogTitle>新建知识库</DialogTitle>
-              <DialogDescription>选择归属类型，专属资料只对对应 Agent 或会话授权。</DialogDescription>
+              <DialogDescription>文件保存在本机，上传后可在 Agent 设置中关联。</DialogDescription>
             </DialogHeader>
             <FieldGroup className="py-4">
               <Field>
@@ -239,71 +195,12 @@ export function KnowledgeBasesPage() {
                   required
                 />
               </Field>
-              <Field>
-                <FieldLabel>类型</FieldLabel>
-                <Select
-                  value={type}
-                  onValueChange={(value) => {
-                    setType(value)
-                    setConversationId("")
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="shared">共享</SelectItem>
-                    <SelectItem value="agent">Agent 专属</SelectItem>
-                    <SelectItem value="conversation">会话专属</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              {type !== "shared" ? (
-                <Field>
-                  <FieldLabel>所属 Agent</FieldLabel>
-                  <Select value={agentId} onValueChange={(value) => {
-                    setAgentId(value)
-                    setConversationId("")
-                  }}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="选择 Agent" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {agents.map((agent) => (
-                        <SelectItem key={agent.id} value={agent.id}>
-                          {agent.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-              ) : null}
-              {type === "conversation" ? (
-                <Field>
-                  <FieldLabel>所属会话</FieldLabel>
-                  <Select value={conversationId} onValueChange={setConversationId}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="选择会话" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {agentConversations.map((conversation) => (
-                        <SelectItem key={conversation.id} value={conversation.id}>
-                          {conversation.title}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-              ) : null}
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
                 取消
               </Button>
-              <Button
-                type="submit"
-                disabled={saving || !name.trim() || (type !== "shared" && !agentId) || (type === "conversation" && !conversationId)}
-              >
+              <Button type="submit" disabled={saving || !name.trim()}>
                 {saving ? <Loader2 className="size-4 animate-spin" /> : null}
                 创建
               </Button>
@@ -345,7 +242,7 @@ export function KnowledgeBasesPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>归档知识库</DialogTitle>
-            <DialogDescription>归档后不再对 Agent 或会话提供资料。</DialogDescription>
+            <DialogDescription>归档后不再向已关联的 Agent 提供资料。</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setArchiveTarget(null)}>

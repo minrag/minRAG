@@ -22,7 +22,6 @@ import (
 	"testing"
 )
 
-// TestKnowledgeFilesJSON 验证文件集合的 JSON 编解码
 func TestKnowledgeFilesJSON(t *testing.T) {
 	files := KnowledgeFiles{Items: []KnowledgeFile{{Id: "f1", Name: "a.txt", Size: 3}}}
 	data, err := json.Marshal(files)
