@@ -18,6 +18,7 @@ import {
   Send,
   Square,
   Terminal,
+  Trash2,
   Wrench,
   X,
 } from "lucide-react"
@@ -140,6 +141,8 @@ export function AgentWorkspace({
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false)
   const [newConversationOpen, setNewConversationOpen] = useState(false)
   const [newConversationTitle, setNewConversationTitle] = useState("")
+  const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null)
+  const [deletingConversation, setDeletingConversation] = useState(false)
   const [conversationSearch, setConversationSearch] = useState("")
   const revealTimersRef = useRef<Record<string, number>>({})
   const conversationIdRef = useRef("")
@@ -616,6 +619,31 @@ export function AgentWorkspace({
     }
   }
 
+  async function deleteConversation() {
+    if (!deleteTarget) return
+    const target = deleteTarget
+    setDeletingConversation(true)
+    try {
+      await api.deleteConversation(currentAgent.id, target.id)
+      const remaining = conversations.filter((item) => item.id !== target.id)
+      setConversations(remaining)
+      if (conversation?.id === target.id) {
+        setConversation(remaining[0] ?? null)
+      }
+      setRunViews((previous) => {
+        const next = { ...previous }
+        delete next[target.id]
+        return next
+      })
+      setDeleteTarget(null)
+      toast.success("会话已删除")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除会话失败")
+    } finally {
+      setDeletingConversation(false)
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
       <section className="flex h-full min-h-0 flex-col gap-4 sm:flex-row">
@@ -662,37 +690,52 @@ export function AgentWorkspace({
               const isActive = conversation?.id === item.id
               return (
                 <Fragment key={item.id}>
-                  <button
-                    type="button"
+                  <div
                     className={cn(
-                      "group flex w-full rounded-md px-2 py-2 text-start text-sm hover:bg-accent hover:text-accent-foreground",
+                      "group/conversation flex items-center gap-1 rounded-md pe-1 transition-colors hover:bg-accent",
                       isActive && "bg-muted",
                     )}
-                    onClick={() => {
-                      setConversation(item)
-                    }}
                   >
-                    <div className="flex min-w-0 gap-2">
-                      <Avatar className="size-9 shrink-0 rounded-md">
-                        <AvatarFallback
-                          className={cn(
-                            "rounded-md",
-                            isActive
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-muted-foreground/10 text-muted-foreground",
-                          )}
-                        >
-                          <MessageSquare className="size-4" />
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0">
-                        <span className="block truncate font-medium">{item.title}</span>
-                        <span className="mt-0.5 line-clamp-1 block text-xs text-muted-foreground group-hover:text-accent-foreground/90">
-                          独立 App Server 线程
-                        </span>
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-start text-sm"
+                      onClick={() => {
+                        setConversation(item)
+                      }}
+                    >
+                      <div className="flex min-w-0 gap-2">
+                        <Avatar className="size-9 shrink-0 rounded-md">
+                          <AvatarFallback
+                            className={cn(
+                              "rounded-md",
+                              isActive
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-muted-foreground/10 text-muted-foreground",
+                            )}
+                          >
+                            <MessageSquare className="size-4" />
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <span className="block truncate font-medium">{item.title}</span>
+                          <span className="mt-0.5 line-clamp-1 block text-xs text-muted-foreground group-hover/conversation:text-accent-foreground/90">
+                            独立 App Server 线程
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 shrink-0 text-muted-foreground/60 transition-colors hover:bg-destructive/10 hover:text-destructive"
+                      title="删除会话"
+                      aria-label={`删除会话 ${item.title}`}
+                      onClick={() => setDeleteTarget(item)}
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
                   <Separator className="my-1" />
                 </Fragment>
               )
@@ -1158,6 +1201,30 @@ export function AgentWorkspace({
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>删除会话</DialogTitle>
+            <DialogDescription>
+              将删除“{deleteTarget?.title || "未命名会话"}”及其全部消息记录，操作无法恢复。正在执行或排队的会话需要先取消或等待结束。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deletingConversation}
+              onClick={() => void deleteConversation()}
+            >
+              {deletingConversation ? <Loader2 className="size-4 animate-spin" /> : null}
+              删除
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

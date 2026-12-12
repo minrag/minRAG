@@ -65,6 +65,7 @@ func registerRoutes(h *server.Hertz) {
 
 		api.GET("/agents/:id/conversations", funcListConversations)
 		api.POST("/agents/:id/conversations", funcCreateConversation)
+		api.DELETE("/agents/:id/conversations/:conversation", funcDeleteConversation)
 		api.GET("/agents/:id/conversations/:conversation/messages", funcConversationMessages)
 		api.POST("/agents/:id/conversations/:conversation/turns", funcCreateTurn)
 		api.GET("/agents/:id/conversations/:conversation/turns", funcListActiveTurns)
@@ -662,6 +663,53 @@ func funcCreateConversation(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	retJson(c, http.StatusCreated, map[string]interface{}{"id": conversation.Id, "title": conversation.Title})
+}
+
+// funcDeleteConversation 删除会话及其消息和运行记录
+func funcDeleteConversation(ctx context.Context, c *app.RequestContext) {
+	userId := currentUserId(c)
+	agent, err := findAgentForUser(ctx, c.Param("id"), userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "agent not found")
+		return
+	}
+	conversation, err := findConversationForUser(ctx, c.Param("conversation"), agent.Id, userId)
+	if err != nil {
+		retError(c, http.StatusNotFound, "conversation not found")
+		return
+	}
+	activeFinder := zorm.NewSelectFinder(tableAgentRunsName, "count(*)").Append(
+		"WHERE conversation_id=? AND status=1", conversation.Id)
+	activeCount := 0
+	if _, err := zorm.QueryRow(ctx, activeFinder, &activeCount); err != nil {
+		retError(c, http.StatusInternalServerError, "query conversation runs failed")
+		return
+	}
+	if activeCount > 0 {
+		retError(c, http.StatusConflict, "conversation has active runs")
+		return
+	}
+	_, err = zorm.Transaction(ctx, func(ctx context.Context) (interface{}, error) {
+		if _, err := zorm.UpdateFinder(ctx, zorm.NewDeleteFinder(tableMessagesName).Append(
+			"WHERE conversation_id=?", conversation.Id)); err != nil {
+			return nil, err
+		}
+		if _, err := zorm.UpdateFinder(ctx, zorm.NewDeleteFinder(tableAgentRunsName).Append(
+			"WHERE conversation_id=? AND status=0", conversation.Id)); err != nil {
+			return nil, err
+		}
+		if _, err := zorm.UpdateFinder(ctx, zorm.NewDeleteFinder(tableConversationsName).Append(
+			"WHERE id=? AND agent_id=? AND user_id=?", conversation.Id, agent.Id, userId)); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	})
+	if err != nil {
+		FuncLogError(ctx, err)
+		retError(c, http.StatusInternalServerError, "delete conversation failed")
+		return
+	}
+	retNoContent(c)
 }
 
 // funcConversationMessages 分页查询会话消息

@@ -201,6 +201,9 @@ export const api = {
   createConversation(agentId: string, title: string) {
     return request<Conversation>("POST", `agents/${agentId}/conversations`, { title })
   },
+  deleteConversation(agentId: string, conversationId: string) {
+    return request<void>("DELETE", `agents/${agentId}/conversations/${conversationId}`)
+  },
   messages(agentId: string, conversationId: string, params?: { limit?: number; before?: string }) {
     const query = new URLSearchParams()
     if (params?.limit) query.set("limit", String(params.limit))
