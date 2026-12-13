@@ -136,7 +136,7 @@ export function ApiKeysPage() {
   }
 
   return (
-    <div className="animate-fade-up mx-auto flex w-full max-w-6xl flex-col gap-6">
+    <div className="animate-fade-up mx-auto flex w-full max-w-7xl flex-col gap-6">
       <PageHeader
         eyebrow="API"
         title="API 密钥"
