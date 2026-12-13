@@ -18,53 +18,60 @@
 package main
 
 import (
-	"encoding/json"
 	"testing"
 )
 
-func TestKnowledgeFilesJSON(t *testing.T) {
-	files := KnowledgeFiles{Items: []KnowledgeFile{{Id: "f1", Name: "a.txt", Size: 3}}}
-	data, err := json.Marshal(files)
-	if err != nil {
-		t.Fatal(err)
+// TestKnowledgeFolderPaths 验证目录路径和子树计算
+func TestKnowledgeFolderPaths(t *testing.T) {
+	nodes := []KnowledgeBase{
+		{Id: "root", Name: "知识库"},
+		{Id: "f1", ParentId: "root", Name: "产品资料"},
+		{Id: "f2", ParentId: "f1", Name: "手册"},
+		{Id: "f3", ParentId: "root", Name: "其他"},
 	}
-	if string(data) != `[{"id":"f1","name":"a.txt","relative_path":"","converted_path":"","content_hash":"","size":3,"media_type":"","conversion_status":"","converter_version":"","conversion_error":"","uploaded_by":"","created_at":"","updated_at":""}]` {
-		t.Fatalf("JSON 输出异常: %s", data)
+	paths := knowledgeNodePaths(nodes)
+	if paths["root"] != "" || paths["f1"] != "产品资料" || paths["f2"] != "产品资料/手册" || paths["f3"] != "其他" {
+		t.Fatalf("目录路径异常: %+v", paths)
 	}
-
-	var parsed KnowledgeFiles
-	if err := json.Unmarshal([]byte("[]"), &parsed); err != nil {
-		t.Fatal(err)
+	allowed := knowledgeAllowedFolderIds(nodes, "root", "f1")
+	if !allowed["f1"] || !allowed["f2"] || allowed["f3"] {
+		t.Fatalf("子目录集合异常: %+v", allowed)
 	}
-	if parsed.Items == nil || len(parsed.Items) != 0 {
-		t.Fatal("空数组应解析为空集合")
-	}
-
-	value, err := files.Value()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if value == nil || value == "null" {
-		t.Fatal("Valuer 不应返回 nil")
-	}
-
-	var scanned KnowledgeFiles
-	if err := scanned.Scan(value); err != nil {
-		t.Fatal(err)
-	}
-	if len(scanned.Items) != 1 || scanned.Items[0].Id != "f1" {
-		t.Fatalf("Scan 结果异常: %+v", scanned.Items)
+	rootAllowed := knowledgeAllowedFolderIds(nodes, "root", "")
+	if !rootAllowed["root"] || !rootAllowed["f1"] || !rootAllowed["f2"] || !rootAllowed["f3"] {
+		t.Fatalf("根知识库集合异常: %+v", rootAllowed)
 	}
 }
 
-// TestEmptyKnowledgeFilesValue 空集合必须序列化为 JSON 数组
-func TestEmptyKnowledgeFilesValue(t *testing.T) {
-	value, err := (KnowledgeFiles{}).Value()
-	if err != nil {
-		t.Fatal(err)
+// TestReplaceKnowledgePathPrefix 验证目录重命名时文件路径前缀替换
+func TestReplaceKnowledgePathPrefix(t *testing.T) {
+	cases := []struct {
+		value   string
+		oldPath string
+		newPath string
+		want    string
+	}{
+		{"产品/手册/f.txt", "产品", "产品资料", "产品资料/手册/f.txt"},
+		{"产品/手册/f.txt", "产品/手册", "产品/指南", "产品/指南/f.txt"},
+		{"其它/f.txt", "产品", "产品资料", "其它/f.txt"},
+		{"", "产品", "产品资料", ""},
 	}
-	if value != "[]" {
-		t.Fatalf("空集合应输出 [], got %v", value)
+	for _, test := range cases {
+		if got := replaceKnowledgePathPrefix(test.value, test.oldPath, test.newPath); got != test.want {
+			t.Fatalf("replaceKnowledgePathPrefix(%q, %q, %q) = %q, want %q", test.value, test.oldPath, test.newPath, got, test.want)
+		}
+	}
+}
+
+// TestNormalizeKnowledgeFolderName 验证目录名校验
+func TestNormalizeKnowledgeFolderName(t *testing.T) {
+	if name, err := normalizeKnowledgeFolderName(" 产品资料 "); err != nil || name != "产品资料" {
+		t.Fatalf("目录名规范化失败: %q %v", name, err)
+	}
+	for _, invalid := range []string{"", ".", "..", "a/b", "a\\b", "a?b", "a.", "a\x01b"} {
+		if _, err := normalizeKnowledgeFolderName(invalid); err == nil {
+			t.Fatalf("非法目录名未被拒绝: %q", invalid)
+		}
 	}
 }
 

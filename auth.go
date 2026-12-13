@@ -251,9 +251,10 @@ func findAgentByIdForUser(ctx context.Context, agentId string, userId string) (A
 	return agent, nil
 }
 
-// findKnowledgeBaseForUser 查询用户拥有的知识库
+// findKnowledgeBaseForUser 查询用户拥有的知识库根节点
 func findKnowledgeBaseForUser(ctx context.Context, knowledgeBaseId string, userId string) (KnowledgeBase, error) {
-	finder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append("WHERE id=? AND user_id=?", knowledgeBaseId, userId)
+	finder := zorm.NewSelectFinder(tableKnowledgeBasesName).Append(
+		"WHERE id=? AND user_id=? AND parent_id=?", knowledgeBaseId, userId, "")
 	knowledgeBase := KnowledgeBase{}
 	has, err := zorm.QueryRow(ctx, finder, &knowledgeBase)
 	if err != nil {

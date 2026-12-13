@@ -13,6 +13,7 @@ import { AgentsPage } from "@/components/AgentsPage"
 import { AgentWorkspace } from "@/components/AgentWorkspace"
 import { ApiKeysPage } from "@/components/ApiKeysPage"
 import { KnowledgeBasesPage } from "@/components/KnowledgeBasesPage"
+import { KnowledgeBaseDetailPage } from "@/components/KnowledgeBaseDetailPage"
 import { OverviewPage } from "@/components/OverviewPage"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
@@ -50,7 +51,7 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
-import { api, type Agent, type Me } from "@/lib/api"
+import { api, type Agent, type KnowledgeBase, type Me } from "@/lib/api"
 import { navigateTo, pathForView, useRoute, type PageView } from "@/lib/router"
 
 const navItems: {
@@ -73,11 +74,16 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
   const route = useRoute()
   const [loadedAgent, setLoadedAgent] = useState<Agent | null>(null)
   const [agentError, setAgentError] = useState<{ id: string; message: string } | null>(null)
+  const [loadedKnowledgeBase, setLoadedKnowledgeBase] = useState<KnowledgeBase | null>(null)
+  const [knowledgeBaseError, setKnowledgeBaseError] = useState<{
+    id: string
+    message: string
+  } | null>(null)
 
   const view: PageView =
     route.name === "agents" || route.name === "agent"
       ? "agents"
-      : route.name === "knowledge"
+      : route.name === "knowledge" || route.name === "knowledge-detail"
         ? "knowledge"
         : route.name === "api-keys"
           ? "api-keys"
@@ -87,6 +93,15 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
   const agent = loadedAgent && loadedAgent.id === routeAgentId ? loadedAgent : null
   const agentLoading =
     Boolean(routeAgentId) && !agent && agentError?.id !== routeAgentId
+  const routeKnowledgeBaseId = route.name === "knowledge-detail" ? route.knowledgeBaseId : ""
+  const knowledgeBase =
+    loadedKnowledgeBase && loadedKnowledgeBase.id === routeKnowledgeBaseId
+      ? loadedKnowledgeBase
+      : null
+  const knowledgeBaseLoading =
+    Boolean(routeKnowledgeBaseId) &&
+    !knowledgeBase &&
+    knowledgeBaseError?.id !== routeKnowledgeBaseId
 
   useEffect(() => {
     if (route.name === "login") {
@@ -98,14 +113,9 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
     if (!routeAgentId || loadedAgent?.id === routeAgentId) return
     let cancelled = false
     api
-      .agents()
-      .then((list) => {
+      .agent(routeAgentId)
+      .then((found) => {
         if (cancelled) return
-        const found = list.find((item) => item.id === routeAgentId)
-        if (!found) {
-          setAgentError({ id: routeAgentId, message: "智能体不存在或已被归档" })
-          return
-        }
         setLoadedAgent(found)
       })
       .catch((err: unknown) => {
@@ -120,6 +130,27 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
     }
   }, [routeAgentId, loadedAgent])
 
+  useEffect(() => {
+    if (!routeKnowledgeBaseId || loadedKnowledgeBase?.id === routeKnowledgeBaseId) return
+    let cancelled = false
+    api
+      .knowledgeBase(routeKnowledgeBaseId)
+      .then((found) => {
+        if (cancelled) return
+        setLoadedKnowledgeBase(found)
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setKnowledgeBaseError({
+          id: routeKnowledgeBaseId,
+          message: err instanceof Error ? err.message : "加载知识库失败",
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [routeKnowledgeBaseId, loadedKnowledgeBase])
+
   function navigate(next: PageView) {
     navigateTo(pathForView[next])
   }
@@ -127,6 +158,11 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
   function openAgent(next: Agent) {
     setLoadedAgent(next)
     navigateTo(`/agents/${encodeURIComponent(next.id)}`)
+  }
+
+  function openKnowledgeBase(next: KnowledgeBase) {
+    setLoadedKnowledgeBase(next)
+    navigateTo(`/knowledge/${encodeURIComponent(next.id)}`)
   }
 
   function closeAgent() {
@@ -262,9 +298,12 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
               </BreadcrumbItem>
               <BreadcrumbSeparator className="hidden sm:block" />
               <BreadcrumbItem>
-                {agent ? (
+                {agent || route.name === "knowledge-detail" ? (
                   <BreadcrumbLink asChild className="cursor-pointer text-sm font-medium">
-                    <button type="button" onClick={() => navigate("agents")}>
+                    <button
+                      type="button"
+                      onClick={() => navigate(agent ? "agents" : "knowledge")}
+                    >
                       {currentNav.label}
                     </button>
                   </BreadcrumbLink>
@@ -277,6 +316,16 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
                   <BreadcrumbSeparator />
                   <BreadcrumbItem className="min-w-0">
                     <BreadcrumbPage className="truncate text-sm font-medium">{agent.name}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </>
+              ) : null}
+              {route.name === "knowledge-detail" ? (
+                <>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem className="min-w-0">
+                    <BreadcrumbPage className="truncate text-sm font-medium">
+                      {knowledgeBase?.name ?? "知识库详情"}
+                    </BreadcrumbPage>
                   </BreadcrumbItem>
                 </>
               ) : null}
@@ -321,7 +370,7 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
         <main
           className={cn(
             "min-h-0 flex-1",
-            agent
+            agent || knowledgeBase
               ? "overflow-hidden p-3 md:p-4"
               : "overflow-y-auto p-4 md:p-6 lg:p-8",
           )}
@@ -349,7 +398,30 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
               <AgentsPage onOpenAgent={openAgent} />
             )
           ) : null}
-          {view === "knowledge" ? <KnowledgeBasesPage /> : null}
+          {view === "knowledge" ? (
+            routeKnowledgeBaseId ? (
+              knowledgeBase && knowledgeBase.id === routeKnowledgeBaseId ? (
+                <KnowledgeBaseDetailPage
+                  key={knowledgeBase.id}
+                  kb={knowledgeBase}
+                  onBack={() => navigate("knowledge")}
+                />
+              ) : knowledgeBaseLoading ? (
+                <div className="flex h-full items-center justify-center">
+                  <Loader2 className="size-6 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+                  <p>{knowledgeBaseError?.message || "知识库不存在或已被归档"}</p>
+                  <Button variant="outline" onClick={() => navigate("knowledge")}>
+                    返回知识库列表
+                  </Button>
+                </div>
+              )
+            ) : (
+              <KnowledgeBasesPage onOpenKnowledgeBase={openKnowledgeBase} />
+            )
+          ) : null}
           {view === "api-keys" ? <ApiKeysPage /> : null}
         </main>
       </SidebarInset>

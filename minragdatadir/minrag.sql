@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS settings (
  timeout INTEGER NOT NULL DEFAULT 7200,
  jwt_secret TEXT NOT NULL DEFAULT 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS',
  base_path TEXT NOT NULL DEFAULT '/', proxy TEXT NOT NULL DEFAULT '',
- max_request_body_size INTEGER NOT NULL DEFAULT 20971520,
+ max_request_body_size INTEGER NOT NULL DEFAULT 125829120,
  codex_executable TEXT NOT NULL DEFAULT '', codex_standalone INTEGER NOT NULL DEFAULT 1,
  markitdown TEXT NOT NULL DEFAULT '', app_server_version TEXT NOT NULL DEFAULT '', codex_home TEXT NOT NULL,
  model_id TEXT NOT NULL DEFAULT '',
@@ -36,24 +36,36 @@ VALUES ('default-model', '', '全局默认模型', 'DeepSeek-V4.1-Flash-1017', '
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO settings (id, server_port, timeout, jwt_secret, base_path, proxy, max_request_body_size,
  codex_executable, codex_standalone, markitdown, app_server_version, codex_home, model_id, approval_policy, sandbox_policy, network_access)
-VALUES ('default-setting', ':738', 7200, 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS', '/', '', 20971520,
+VALUES ('default-setting', ':738', 7200, 'QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS', '/', '', 125829120,
  '', 1, '', '', 'minragdatadir/codex-app-server/codex-home', 'default-model', 'never', 'danger-full-access', 1)
 ON CONFLICT (id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS agents (
  id TEXT NOT NULL PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
  instructions TEXT NOT NULL DEFAULT '', root_path TEXT NOT NULL UNIQUE,
  model_id TEXT NOT NULL DEFAULT '', status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
+ created_at TEXT NOT NULL DEFAULT '',
  UNIQUE (id, user_id)
 );
 CREATE TABLE IF NOT EXISTS knowledge_bases (
- id TEXT NOT NULL PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
- description TEXT NOT NULL DEFAULT '', root_path TEXT NOT NULL UNIQUE, status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)),
- files TEXT NOT NULL DEFAULT '[]' CHECK (json_type(files) = 'array'),
- UNIQUE (id, user_id)
+ id TEXT NOT NULL PRIMARY KEY, root_id TEXT NOT NULL, parent_id TEXT NOT NULL DEFAULT '',
+ user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
+ description TEXT NOT NULL DEFAULT '', root_path TEXT NOT NULL DEFAULT '',
+ status INTEGER NOT NULL DEFAULT 1 CHECK (status IN (0, 1)), created_at TEXT NOT NULL,
+ UNIQUE (id, user_id), UNIQUE (user_id, parent_id, name),
+ FOREIGN KEY (root_id, user_id) REFERENCES knowledge_bases(id, user_id)
+);
+CREATE TABLE IF NOT EXISTS knowledge_files (
+ id TEXT NOT NULL PRIMARY KEY, knowledge_base_id TEXT NOT NULL, user_id TEXT NOT NULL,
+ name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', relative_path TEXT NOT NULL,
+ converted_path TEXT NOT NULL DEFAULT '', content_hash TEXT NOT NULL, size INTEGER NOT NULL,
+ media_type TEXT NOT NULL, conversion_status TEXT NOT NULL, converter_version TEXT NOT NULL DEFAULT '',
+ conversion_error TEXT NOT NULL DEFAULT '', uploaded_by TEXT NOT NULL,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ FOREIGN KEY (knowledge_base_id, user_id) REFERENCES knowledge_bases(id, user_id)
 );
 CREATE TABLE IF NOT EXISTS agent_knowledge_bases (
- agent_id TEXT NOT NULL, knowledge_base_id TEXT NOT NULL, user_id TEXT NOT NULL,
- created_at TEXT NOT NULL, PRIMARY KEY (agent_id, knowledge_base_id),
+ agent_id TEXT NOT NULL, knowledge_base_id TEXT NOT NULL, folder_id TEXT NOT NULL, user_id TEXT NOT NULL,
+ created_at TEXT NOT NULL, PRIMARY KEY (agent_id, knowledge_base_id, folder_id),
  FOREIGN KEY (agent_id, user_id) REFERENCES agents(id, user_id),
  FOREIGN KEY (knowledge_base_id, user_id) REFERENCES knowledge_bases(id, user_id)
 );
@@ -74,6 +86,9 @@ CREATE TABLE IF NOT EXISTS agent_runs (
 );
 CREATE INDEX IF NOT EXISTS agents_owner_idx ON agents(user_id, status);
 CREATE INDEX IF NOT EXISTS knowledge_bases_owner_idx ON knowledge_bases(user_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS knowledge_bases_root_path_idx ON knowledge_bases(root_path) WHERE parent_id = '';
+CREATE INDEX IF NOT EXISTS knowledge_bases_tree_idx ON knowledge_bases(root_id, parent_id, name);
+CREATE INDEX IF NOT EXISTS knowledge_files_kb_idx ON knowledge_files(knowledge_base_id, name);
 CREATE INDEX IF NOT EXISTS messages_conversation_idx ON messages(conversation_id, created_at, id);
 CREATE INDEX IF NOT EXISTS agent_runs_fifo_idx ON agent_runs(agent_id, status, created_at, id);
 CREATE UNIQUE INDEX IF NOT EXISTS conversations_thread_id_idx ON conversations(app_server_thread_id) WHERE app_server_thread_id <> '';

@@ -79,14 +79,14 @@ func TestOwnershipScopedQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := execInsert(ctx, &KnowledgeBase{
-		Id: "kb-admin", UserId: "admin", Name: "admin kb",
-		RootPath: "permissions/kb-admin", Status: 1, Files: KnowledgeFiles{},
+		Id: "kb-admin", RootId: "kb-admin", UserId: "admin", Name: "admin kb",
+		RootPath: "permissions/kb-admin", Status: 1, CreatedAt: nowDBTime(),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := execInsert(ctx, &KnowledgeBase{
-		Id: "kb-user", UserId: "user-permissions", Name: "user kb",
-		RootPath: "permissions/kb-user", Status: 1, Files: KnowledgeFiles{},
+		Id: "kb-user", RootId: "kb-user", UserId: "user-permissions", Name: "user kb",
+		RootPath: "permissions/kb-user", Status: 1, CreatedAt: nowDBTime(),
 	}); err != nil {
 		t.Fatal(err)
 	}

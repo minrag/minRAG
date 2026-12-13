@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Copy, KeyRound, Loader2, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/PageHeader"
@@ -19,29 +19,43 @@ import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { api, type ApiKeyInfo } from "@/lib/api"
 
+const apiKeyPageSize = 10
+
 export function ApiKeysPage() {
   const [keys, setKeys] = useState<ApiKeyInfo[]>([])
+  const [keyTotal, setKeyTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [nextCursor, setNextCursor] = useState("")
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState("")
   const [saving, setSaving] = useState(false)
   const [createdKey, setCreatedKey] = useState("")
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyInfo | null>(null)
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
 
-  async function refresh() {
-    const list = await api.apiKeys()
-    setKeys(list)
-  }
+  const refresh = useCallback(async () => {
+    const page = await api.apiKeys({ limit: apiKeyPageSize })
+    setKeys(page.items)
+    setKeyTotal(page.total)
+    setHasMore(page.has_more)
+    setNextCursor(page.next_cursor)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
     api
-      .apiKeys()
-      .then((list) => {
-        if (!cancelled) setKeys(list)
+      .apiKeys({ limit: apiKeyPageSize })
+      .then((page) => {
+        if (cancelled) return
+        setKeys(page.items)
+        setKeyTotal(page.total)
+        setHasMore(page.has_more)
+        setNextCursor(page.next_cursor)
       })
       .catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : "加载失败")
+        if (!cancelled) toast.error(error instanceof Error ? error.message : "加载失败")
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -50,6 +64,38 @@ export function ApiKeysPage() {
       cancelled = true
     }
   }, [])
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore || !nextCursor) return
+    setLoadingMore(true)
+    try {
+      const page = await api.apiKeys({ limit: apiKeyPageSize, before: nextCursor })
+      setKeys((previous) => {
+        const known = new Set(previous.map((key) => key.id))
+        return [...previous, ...page.items.filter((key) => !known.has(key.id))]
+      })
+      setKeyTotal(page.total)
+      setHasMore(page.has_more)
+      setNextCursor(page.next_cursor)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "加载更多失败")
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [hasMore, loadingMore, nextCursor])
+
+  useEffect(() => {
+    const node = sentinelRef.current
+    if (!node || !hasMore) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void loadMore()
+      },
+      { rootMargin: "200px" },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasMore, loadMore])
 
   async function createKey(event: React.FormEvent) {
     event.preventDefault()
@@ -108,7 +154,7 @@ export function ApiKeysPage() {
         <div className="flex h-32 items-center justify-center">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>
-      ) : keys.length === 0 ? (
+      ) : keyTotal === 0 ? (
         <Card>
           <CardContent className="py-12">
             <Empty>
@@ -131,11 +177,8 @@ export function ApiKeysPage() {
           <CardHeader className="flex flex-row items-center justify-between gap-3">
             <div>
               <CardTitle>密钥列表</CardTitle>
-              <CardDescription className="mt-1">共 {keys.length} 个密钥，明文不会再次显示。</CardDescription>
+              <CardDescription className="mt-1">共 {keyTotal} 个密钥，明文不会再次显示。</CardDescription>
             </div>
-            <Badge variant="outline" className="rounded-full px-3 py-1">
-              {keys.filter((key) => !key.revoked_at).length} 个有效
-            </Badge>
           </CardHeader>
           <CardContent className="px-0">
             <Table>
@@ -187,6 +230,19 @@ export function ApiKeysPage() {
                 ))}
               </TableBody>
             </Table>
+            <div
+              ref={sentinelRef}
+              className="flex h-10 items-center justify-center text-xs text-muted-foreground"
+            >
+              {loadingMore ? (
+                <span className="flex items-center gap-2">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  加载中…
+                </span>
+              ) : hasMore ? (
+                "向下滚动加载更多"
+              ) : null}
+            </div>
           </CardContent>
         </Card>
       )}

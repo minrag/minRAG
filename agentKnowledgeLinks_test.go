@@ -44,27 +44,27 @@ func TestSanitizeKnowledgeLinkName(t *testing.T) {
 }
 
 func TestKnowledgeLinkNamesUnique(t *testing.T) {
-	knowledgeBases := []KnowledgeBase{
-		{Id: "kb-00000001", Name: "产品文档"},
-		{Id: "kb-00000002", Name: "产品文档"},
-		{Id: "kb-00000003", Name: "INDEX.md"},
+	bindings := []knowledgeBinding{
+		{KnowledgeBase: KnowledgeBase{Id: "kb-00000001", Name: "产品文档"}},
+		{KnowledgeBase: KnowledgeBase{Id: "kb-00000001", Name: "产品文档"}, FolderId: "f1", FolderPath: "手册"},
+		{KnowledgeBase: KnowledgeBase{Id: "kb-00000002", Name: "产品文档"}},
 	}
-	names := knowledgeLinkNames(knowledgeBases)
-	if len(names) != len(knowledgeBases) {
+	names := knowledgeLinkNames(bindings)
+	if len(names) != len(bindings) {
 		t.Fatalf("names length = %d", len(names))
 	}
 	seen := map[string]bool{}
-	for _, kb := range knowledgeBases {
-		name := names[kb.Id]
+	for _, binding := range bindings {
+		name := names[knowledgeBindingKey(binding)]
 		if name == "" {
-			t.Fatalf("empty link name for %s", kb.Id)
+			t.Fatalf("empty link name for %s", binding.KnowledgeBase.Id)
 		}
 		if seen[name] {
 			t.Fatalf("duplicate link name %q", name)
 		}
 		seen[name] = true
 	}
-	if names["kb-00000001"] == names["kb-00000002"] {
+	if names[knowledgeBindingKey(bindings[0])] == names[knowledgeBindingKey(bindings[2])] {
 		t.Fatal("duplicate knowledge base names were not disambiguated")
 	}
 }
@@ -117,22 +117,37 @@ func TestEnsureRealDirRejectsLink(t *testing.T) {
 }
 
 func TestBuildAgentKnowledgeIndex(t *testing.T) {
-	knowledgeBases := []KnowledgeBase{
+	bindings := []knowledgeBinding{
 		{
-			Id:   "kb1",
-			Name: "读取测试",
-			Files: KnowledgeFiles{Items: []KnowledgeFile{
+			KnowledgeBase: KnowledgeBase{Id: "kb1", Name: "读取测试"},
+			FolderId:      "f1",
+			FolderPath:    "手册",
+			Files: []KnowledgeFile{
+				{Id: "f3", Name: "guide.txt", KnowledgeBaseId: "f1", RelativePath: "手册/f3.txt"},
+			},
+		},
+		{
+			KnowledgeBase: KnowledgeBase{Id: "kb1", Name: "读取测试"},
+			Files: []KnowledgeFile{
 				{Id: "f1", Name: "readme.txt", RelativePath: "f1.txt"},
 				{Id: "f2", Name: "doc.docx", RelativePath: "f2.docx", ConvertedPath: "f2.md"},
-			}},
+				{Id: "f3", Name: "guide.txt", KnowledgeBaseId: "f1", RelativePath: "手册/f3.txt"},
+			},
 		},
 	}
-	names := map[string]string{"kb1": "读取测试"}
-	index := buildAgentKnowledgeIndex(knowledgeBases, names, map[string]bool{"kb1": true})
-	for _, want := range []string{"读取测试", ".minrag/knowledge/读取测试/", "f1.txt", "f2.md", "转换后的 Markdown"} {
+	names := knowledgeLinkNames(bindings)
+	linked := map[string]bool{
+		knowledgeBindingKey(bindings[0]): true,
+		knowledgeBindingKey(bindings[1]): true,
+	}
+	index := buildAgentKnowledgeIndex(bindings, names, linked)
+	for _, want := range []string{"读取测试 / 手册", ".minrag/knowledge/读取测试-手册/", "f3.txt", "手册/f3.txt"} {
 		if !strings.Contains(index, want) {
 			t.Fatalf("index missing %q:\n%s", want, index)
 		}
+	}
+	if !strings.Contains(index, "f2.md") {
+		t.Fatalf("root binding missing converted file:\n%s", index)
 	}
 	if !utf8.ValidString(index) {
 		t.Fatal("index is not valid UTF-8")

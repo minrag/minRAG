@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   ArrowUpRight,
   Bot,
@@ -46,10 +46,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { api, type Agent, type KnowledgeBase, type ModelProfile } from "@/lib/api"
 
+const agentPageSize = 10
+
 export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => void }) {
   const [agents, setAgents] = useState<Agent[]>([])
+  const [agentTotal, setAgentTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [nextCursor, setNextCursor] = useState("")
   const [models, setModels] = useState<ModelProfile[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [archiveTarget, setArchiveTarget] = useState<Agent | null>(null)
   const [settingsTarget, setSettingsTarget] = useState<Agent | null>(null)
@@ -57,50 +63,101 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
   const [settingsInstructions, setSettingsInstructions] = useState("")
   const [settingsModelId, setSettingsModelId] = useState("default")
   const [settingsKbs, setSettingsKbs] = useState<KnowledgeBase[]>([])
-  const [settingsLinkedIds, setSettingsLinkedIds] = useState<string[]>([])
-  const [settingsInitialLinkedIds, setSettingsInitialLinkedIds] = useState<string[]>([])
+  const [settingsBindingKeys, setSettingsBindingKeys] = useState<string[]>([])
+  const [settingsInitialBindingKeys, setSettingsInitialBindingKeys] = useState<string[]>([])
   const [settingsLoading, setSettingsLoading] = useState(false)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [createKbs, setCreateKbs] = useState<KnowledgeBase[]>([])
-  const [createKbIds, setCreateKbIds] = useState<string[]>([])
+  const [createBindingKeys, setCreateBindingKeys] = useState<string[]>([])
   const [createLoadingKbs, setCreateLoadingKbs] = useState(false)
   const [name, setName] = useState("")
   const [instructions, setInstructions] = useState("")
   const [modelId, setModelId] = useState("default")
   const [saving, setSaving] = useState(false)
   const [query, setQuery] = useState("")
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
 
   async function refresh() {
-    const [agentList, modelList] = await Promise.all([api.agents(), api.models()])
-    setAgents(agentList)
+    const [page, modelList] = await Promise.all([
+      api.agents({ limit: agentPageSize, q: query.trim() }),
+      api.models(),
+    ])
+    setAgents(page.items)
+    setAgentTotal(page.total)
+    setHasMore(page.has_more)
+    setNextCursor(page.next_cursor)
     setModels(modelList)
   }
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([api.agents(), api.models()])
-      .then(([agentList, modelList]) => {
-        if (cancelled) return
-        setAgents(agentList)
-        setModels(modelList)
-      })
-      .catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : "加载失败")
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
+    const timer = window.setTimeout(() => {
+      setLoading(true)
+      Promise.all([api.agents({ limit: agentPageSize, q: query.trim() }), api.models()])
+        .then(([page, modelList]) => {
+          if (cancelled) return
+          setAgents(page.items)
+          setAgentTotal(page.total)
+          setHasMore(page.has_more)
+          setNextCursor(page.next_cursor)
+          setModels(modelList)
+        })
+        .catch((error: unknown) => {
+          if (!cancelled) toast.error(error instanceof Error ? error.message : "加载失败")
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false)
+        })
+    }, 250)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
-  }, [])
+  }, [query])
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore || !nextCursor) return
+    setLoadingMore(true)
+    try {
+      const page = await api.agents({
+        limit: agentPageSize,
+        before: nextCursor,
+        q: query.trim(),
+      })
+      setAgents((previous) => {
+        const known = new Set(previous.map((agent) => agent.id))
+        return [...previous, ...page.items.filter((agent) => !known.has(agent.id))]
+      })
+      setAgentTotal(page.total)
+      setHasMore(page.has_more)
+      setNextCursor(page.next_cursor)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "加载更多失败")
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [hasMore, loadingMore, nextCursor, query])
+
+  useEffect(() => {
+    const node = sentinelRef.current
+    if (!node || !hasMore) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void loadMore()
+      },
+      { rootMargin: "200px" },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasMore, loadMore])
 
   async function openCreate() {
     setCreateOpen(true)
-    setCreateKbIds([])
+    setCreateBindingKeys([])
     setCreateLoadingKbs(true)
     try {
-      setCreateKbs(await api.knowledgeBases())
+      const page = await api.knowledgeBases({ limit: 100 })
+      setCreateKbs(page.items)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "加载知识库失败")
     } finally {
@@ -118,9 +175,10 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
         model_id: modelId === "default" ? "" : modelId,
       })
       let bindFailed = false
-      for (const kbId of createKbIds) {
+      for (const key of createBindingKeys) {
+        const { id, folderId } = parseKnowledgeBindingKey(key)
         try {
-          await api.bindKnowledgeBase(agent.id, kbId)
+          await api.bindKnowledgeBase(agent.id, id, folderId)
         } catch {
           bindFailed = true
         }
@@ -130,7 +188,7 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
       setName("")
       setInstructions("")
       setModelId("default")
-      setCreateKbIds([])
+      setCreateBindingKeys([])
       await refresh()
       onOpenAgent(agent)
     } catch (error) {
@@ -158,18 +216,20 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
     setSettingsInstructions(agent.instructions)
     setSettingsModelId(agent.model_id || "default")
     setSettingsKbs([])
-    setSettingsLinkedIds([])
-    setSettingsInitialLinkedIds([])
+    setSettingsBindingKeys([])
+    setSettingsInitialBindingKeys([])
     setSettingsLoading(true)
     try {
-      const [knowledgeBases, linked] = await Promise.all([
-        api.knowledgeBases(),
+      const [kbPage, linked] = await Promise.all([
+        api.knowledgeBases({ limit: 100 }),
         api.agentKnowledgeBases(agent.id),
       ])
-      const linkedIds = linked.map((kb) => kb.id)
-      setSettingsKbs(knowledgeBases)
-      setSettingsLinkedIds(linkedIds)
-      setSettingsInitialLinkedIds(linkedIds)
+      const bindingKeys = linked.map((binding) =>
+        makeKnowledgeBindingKey(binding.id, binding.folder_id),
+      )
+      setSettingsKbs(kbPage.items)
+      setSettingsBindingKeys(bindingKeys)
+      setSettingsInitialBindingKeys(bindingKeys)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "加载智能体设置失败")
     } finally {
@@ -189,13 +249,19 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
         instructions: settingsInstructions,
         model_id: settingsModelId === "default" ? "" : settingsModelId,
       })
-      const desired = new Set(settingsLinkedIds)
-      const initial = new Set(settingsInitialLinkedIds)
-      for (const id of settingsLinkedIds) {
-        if (!initial.has(id)) await api.bindKnowledgeBase(settingsTarget.id, id)
+      const desired = new Set(settingsBindingKeys)
+      const initial = new Set(settingsInitialBindingKeys)
+      for (const key of settingsBindingKeys) {
+        if (!initial.has(key)) {
+          const { id, folderId } = parseKnowledgeBindingKey(key)
+          await api.bindKnowledgeBase(settingsTarget.id, id, folderId)
+        }
       }
-      for (const id of settingsInitialLinkedIds) {
-        if (!desired.has(id)) await api.unbindKnowledgeBase(settingsTarget.id, id)
+      for (const key of settingsInitialBindingKeys) {
+        if (!desired.has(key)) {
+          const { id, folderId } = parseKnowledgeBindingKey(key)
+          await api.unbindKnowledgeBase(settingsTarget.id, id, folderId)
+        }
       }
       await refresh()
       setSettingsTarget(null)
@@ -208,14 +274,6 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
   }
 
   const modelNames = new Map(models.map((model) => [model.id, model.name]))
-  const keyword = query.trim().toLowerCase()
-  const filteredAgents = keyword
-    ? agents.filter(
-        (agent) =>
-          agent.name.toLowerCase().includes(keyword) ||
-          agent.instructions.toLowerCase().includes(keyword),
-      )
-    : agents
 
   return (
     <div className="animate-fade-up mx-auto flex w-full max-w-7xl flex-col gap-6">
@@ -243,7 +301,7 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
           />
         </div>
         <Badge variant="outline" className="rounded-full px-3 py-1">
-          {filteredAgents.length} 个项目
+          {agentTotal} 个项目
         </Badge>
       </div>
 
@@ -251,33 +309,36 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
         <div className="flex h-40 items-center justify-center">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>
-      ) : agents.length === 0 ? (
-        <Card>
-          <CardContent className="py-12">
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <Bot />
-                </EmptyMedia>
-                <EmptyTitle>还没有智能体</EmptyTitle>
-                <EmptyDescription>创建一个项目，设置名称、系统提示词和模型。</EmptyDescription>
-              </EmptyHeader>
-              <Button onClick={() => void openCreate()}>
-                <Plus className="size-4" />
-                新建智能体
-              </Button>
-            </Empty>
-          </CardContent>
-        </Card>
-      ) : filteredAgents.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center text-sm text-muted-foreground">
-            没有找到匹配的智能体。
-          </CardContent>
-        </Card>
+      ) : agentTotal === 0 ? (
+        query.trim() ? (
+          <Card>
+            <CardContent className="py-12 text-center text-sm text-muted-foreground">
+              没有找到匹配的智能体。
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardContent className="py-12">
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Bot />
+                  </EmptyMedia>
+                  <EmptyTitle>还没有智能体</EmptyTitle>
+                  <EmptyDescription>创建一个项目，设置名称、系统提示词和模型。</EmptyDescription>
+                </EmptyHeader>
+                <Button onClick={() => void openCreate()}>
+                  <Plus className="size-4" />
+                  新建智能体
+                </Button>
+              </Empty>
+            </CardContent>
+          </Card>
+        )
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filteredAgents.map((agent) => (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {agents.map((agent) => (
             <Card
               key={agent.id}
               className="group pb-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
@@ -335,8 +396,22 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
                 </div>
               </CardContent>
             </Card>
-          ))}
-        </div>
+            ))}
+          </div>
+          <div
+            ref={sentinelRef}
+            className="flex h-10 items-center justify-center text-xs text-muted-foreground"
+          >
+            {loadingMore ? (
+              <span className="flex items-center gap-2">
+                <Loader2 className="size-3.5 animate-spin" />
+                加载中…
+              </span>
+            ) : hasMore ? (
+              "向下滚动加载更多"
+            ) : null}
+          </div>
+        </>
       )}
 
       <Dialog open={settingsTarget !== null} onOpenChange={(open) => !open && setSettingsTarget(null)}>
@@ -386,8 +461,8 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
                 <FieldLabel>知识库</FieldLabel>
                 <KnowledgeBasePicker
                   knowledgeBases={settingsKbs}
-                  selectedIds={settingsLinkedIds}
-                  onChange={setSettingsLinkedIds}
+                  selectedKeys={settingsBindingKeys}
+                  onChange={setSettingsBindingKeys}
                   loading={settingsLoading}
                 />
               </Field>
@@ -453,8 +528,8 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
                 <FieldLabel>知识库</FieldLabel>
                 <KnowledgeBasePicker
                   knowledgeBases={createKbs}
-                  selectedIds={createKbIds}
-                  onChange={setCreateKbIds}
+                  selectedKeys={createBindingKeys}
+                  onChange={setCreateBindingKeys}
                   loading={createLoadingKbs}
                 />
               </Field>
@@ -494,29 +569,68 @@ export function AgentsPage({ onOpenAgent }: { onOpenAgent: (agent: Agent) => voi
   )
 }
 
+const knowledgeBindingSeparator = "\n"
+
+function makeKnowledgeBindingKey(id: string, folderId: string) {
+  return id + knowledgeBindingSeparator + folderId
+}
+
+function parseKnowledgeBindingKey(key: string) {
+  const index = key.indexOf(knowledgeBindingSeparator)
+  if (index < 0) return { id: key, folderId: "" }
+  return { id: key.slice(0, index), folderId: key.slice(index + 1) }
+}
+
+function knowledgeBindingLabel(kb: KnowledgeBase | undefined, folderPath: string) {
+  const name = kb?.name ?? "知识库"
+  return folderPath ? `${name} / ${folderPath}` : `${name}（全部）`
+}
+
 function KnowledgeBasePicker({
   knowledgeBases,
-  selectedIds,
+  selectedKeys,
   onChange,
   loading,
 }: {
   knowledgeBases: KnowledgeBase[]
-  selectedIds: string[]
-  onChange: (ids: string[]) => void
+  selectedKeys: string[]
+  onChange: (keys: string[]) => void
   loading: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const selected = knowledgeBases.filter((kb) => selectedIds.includes(kb.id))
+  const selected = selectedKeys.map((key) => {
+    const { id, folderId } = parseKnowledgeBindingKey(key)
+    const kb = knowledgeBases.find((item) => item.id === id)
+    const folderPath = kb?.folders.find((folder) => folder.id === folderId)?.path ?? ""
+    return { key, folderPath, kb }
+  })
   const visibleChips = selected.slice(0, 5)
   const hiddenCount = selected.length - visibleChips.length
 
-  function toggle(id: string) {
+  function toggle(key: string) {
     onChange(
-      selectedIds.includes(id)
-        ? selectedIds.filter((item) => item !== id)
-        : [...selectedIds, id],
+      selectedKeys.includes(key)
+        ? selectedKeys.filter((item) => item !== key)
+        : [...selectedKeys, key],
     )
   }
+
+  const options = knowledgeBases.flatMap((kb) => [
+    {
+      key: makeKnowledgeBindingKey(kb.id, kb.id),
+      kb,
+      folderId: kb.id,
+      label: `${kb.name} · 整个知识库`,
+      indent: false,
+    },
+    ...kb.folders.map((folder) => ({
+      key: makeKnowledgeBindingKey(kb.id, folder.id),
+      kb,
+      folderId: folder.id,
+      label: folder.path,
+      indent: true,
+    })),
+  ])
 
   return (
     <div className="flex flex-col gap-2">
@@ -532,8 +646,8 @@ function KnowledgeBasePicker({
               {loading
                 ? "加载知识库…"
                 : selected.length === 0
-                  ? "选择知识库（可多选）"
-                  : `已选择 ${selected.length} 个知识库`}
+                  ? "选择知识库或目录（可多选）"
+                  : `已选择 ${selected.length} 个知识库目录`}
             </span>
             {loading ? (
               <Loader2 className="size-4 shrink-0 animate-spin" />
@@ -544,27 +658,28 @@ function KnowledgeBasePicker({
         </PopoverTrigger>
         <PopoverContent
           align="start"
-          className="w-(--radix-popover-trigger-width) min-w-64 gap-0 p-0"
+          className="w-(--radix-popover-trigger-width) min-w-72 gap-0 p-0"
         >
           <Command>
-            <CommandInput placeholder="搜索知识库…" />
-            <CommandList className="max-h-56">
+            <CommandInput placeholder="搜索知识库或目录…" />
+            <CommandList className="max-h-64">
               <CommandEmpty>
                 {knowledgeBases.length === 0
                   ? "还没有知识库，请先在知识库页面创建。"
-                  : "没有匹配的知识库。"}
+                  : "没有匹配的知识库目录。"}
               </CommandEmpty>
               <CommandGroup>
-                {knowledgeBases.map((kb) => {
-                  const checked = selectedIds.includes(kb.id)
+                {options.map((option) => {
+                  const checked = selectedKeys.includes(option.key)
                   return (
                     <CommandItem
-                      key={kb.id}
-                      value={`${kb.name} ${kb.id}`}
+                      key={option.key}
+                      value={`${option.kb.name} ${option.folderId} ${option.kb.id} ${option.label}`}
                       data-checked={checked}
-                      onSelect={() => toggle(kb.id)}
+                      className={option.indent ? "ps-6" : undefined}
+                      onSelect={() => toggle(option.key)}
                     >
-                      <span className="truncate">{kb.name}</span>
+                      <span className="min-w-0 flex-1 truncate">{option.label}</span>
                     </CommandItem>
                   )
                 })}
@@ -588,19 +703,22 @@ function KnowledgeBasePicker({
       </Popover>
       {selected.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
-          {visibleChips.map((kb) => (
-            <Badge key={kb.id} variant="secondary" className="gap-1 rounded-full py-0.5 ps-2.5 pe-1">
-              <span className="max-w-40 truncate">{kb.name}</span>
-              <button
-                type="button"
-                aria-label={`移除 ${kb.name}`}
-                className="rounded-full p-0.5 transition-colors hover:bg-foreground/10"
-                onClick={() => toggle(kb.id)}
-              >
-                <X className="size-3" />
-              </button>
-            </Badge>
-          ))}
+          {visibleChips.map((item) => {
+            const label = knowledgeBindingLabel(item.kb, item.folderPath)
+            return (
+              <Badge key={item.key} variant="secondary" className="gap-1 rounded-full py-0.5 ps-2.5 pe-1">
+                <span className="max-w-48 truncate">{label}</span>
+                <button
+                  type="button"
+                  aria-label={`移除 ${label}`}
+                  className="rounded-full p-0.5 transition-colors hover:bg-foreground/10"
+                  onClick={() => toggle(item.key)}
+                >
+                  <X className="size-3" />
+                </button>
+              </Badge>
+            )
+          })}
           {hiddenCount > 0 ? (
             <Badge variant="outline" className="rounded-full py-0.5">
               +{hiddenCount}

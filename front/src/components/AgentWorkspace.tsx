@@ -955,22 +955,10 @@ export function AgentWorkspace({
                                               ))}
                                             </div>
                                           ) : null}
-                                          {isUser && message.created_at ? (
-                                            <span className="mt-1 block text-end text-xs font-light italic text-primary-foreground/80">
-                                              {formatMessageTime(message.created_at)}
-                                            </span>
-                                          ) : null}
                                         </BubbleContent>
                                       </Bubble>
-                                      <MessageFooter
-                                        className={cn(
-                                          "px-0",
-                                          isUser
-                                            ? "opacity-0 transition-opacity group-hover/message:opacity-100"
-                                            : "-mt-1.5 gap-1.5",
-                                        )}
-                                      >
-                                        {!isUser && message.created_at ? (
+                                      <MessageFooter className={cn("gap-1.5 px-0", !isUser && "-mt-1.5")}>
+                                        {message.created_at ? (
                                           <span className="text-xs font-light italic text-muted-foreground">
                                             {formatMessageTime(message.created_at)}
                                           </span>
@@ -979,10 +967,7 @@ export function AgentWorkspace({
                                           variant="ghost"
                                           size="icon-xs"
                                           title="复制"
-                                          className={cn(
-                                            !isUser &&
-                                              "opacity-0 transition-opacity group-hover/message:opacity-100",
-                                          )}
+                                          className="text-muted-foreground"
                                           onClick={() => void copyMessage(message.content)}
                                         >
                                           <Copy className="size-3" />

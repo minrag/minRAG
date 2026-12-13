@@ -16,7 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
-import { api, type Agent, type ApiKeyInfo, type KnowledgeBase, type ModelProfile } from "@/lib/api"
+import { api, type Agent, type ModelProfile } from "@/lib/api"
 
 function StatCard({
   label,
@@ -79,20 +79,27 @@ export function OverviewPage({
   onNavigate: (view: "agents" | "knowledge" | "api-keys") => void
 }) {
   const [agents, setAgents] = useState<Agent[]>([])
-  const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([])
+  const [agentTotal, setAgentTotal] = useState(0)
+  const [knowledgeBaseTotal, setKnowledgeBaseTotal] = useState(0)
   const [models, setModels] = useState<ModelProfile[]>([])
-  const [apiKeys, setApiKeys] = useState<ApiKeyInfo[]>([])
+  const [apiKeyTotal, setApiKeyTotal] = useState(0)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([api.agents(), api.knowledgeBases(), api.models(), api.apiKeys()])
-      .then(([agentList, kbList, modelList, keyList]) => {
+    Promise.all([
+      api.agents({ limit: 6 }),
+      api.knowledgeBases({ limit: 1 }),
+      api.models(),
+      api.apiKeys({ limit: 1 }),
+    ])
+      .then(([agentPage, kbPage, modelList, keyPage]) => {
         if (cancelled) return
-        setAgents(agentList)
-        setKnowledgeBases(kbList)
+        setAgents(agentPage.items)
+        setAgentTotal(agentPage.total)
+        setKnowledgeBaseTotal(kbPage.total)
         setModels(modelList)
-        setApiKeys(keyList)
+        setApiKeyTotal(keyPage.active_total)
       })
       .catch(() => undefined)
       .finally(() => {
@@ -104,7 +111,7 @@ export function OverviewPage({
   }, [])
 
   const modelNames = new Map(models.map((model) => [model.id, model.name]))
-  const activeKeys = apiKeys.filter((key) => !key.revoked_at).length
+  const activeKeys = apiKeyTotal
 
   if (loading) {
     return (
@@ -195,7 +202,7 @@ export function OverviewPage({
               >
                 <span className="text-sm text-white/80">智能体</span>
                 <span className="flex items-center gap-2 text-lg font-semibold tabular-nums">
-                  {agents.length}
+                  {agentTotal}
                   <ArrowRight className="size-3.5 text-white/60" aria-hidden="true" />
                 </span>
               </button>
@@ -207,7 +214,7 @@ export function OverviewPage({
               >
                 <span className="text-sm text-white/80">知识库</span>
                 <span className="flex items-center gap-2 text-lg font-semibold tabular-nums">
-                  {knowledgeBases.length}
+                  {knowledgeBaseTotal}
                   <ArrowRight className="size-3.5 text-white/60" aria-hidden="true" />
                 </span>
               </button>
@@ -223,7 +230,7 @@ export function OverviewPage({
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="智能体"
-          value={agents.length}
+          value={agentTotal}
           hint="独立项目与工作目录"
           icon={Bot}
           tone="bg-primary/10 text-primary"
@@ -231,7 +238,7 @@ export function OverviewPage({
         />
         <StatCard
           label="知识库"
-          value={knowledgeBases.length}
+          value={knowledgeBaseTotal}
           hint="本地文件与转换结果"
           icon={Library}
           tone="bg-emerald-500/10 text-emerald-700"
@@ -267,7 +274,7 @@ export function OverviewPage({
             </Button>
           </CardHeader>
           <CardContent>
-            {agents.length === 0 ? (
+            {agentTotal === 0 ? (
               <Empty className="py-10">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">

@@ -50,8 +50,8 @@ const (
 	// 管理 JWT 有效期,单位秒(24小时)
 	jwtExpiresSeconds = 24 * 60 * 60
 
-	// 上传文件大小上限 1MiB
-	maxUploadFileSize = 1 << 20
+	// 上传文件大小上限 100MiB
+	maxUploadFileSize = 100 << 20
 	// 每个知识库最多文件数
 	maxFilesPerKnowledgeBase = 100
 	// 单个文件注入上下文的大小上限 16KiB

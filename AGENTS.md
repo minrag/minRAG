@@ -97,7 +97,7 @@ database:
 
 - `minragdatadir/minrag.sql` 初始化 SQLite，`minragdatadir/minrag.pgsql.sql` 初始化 PostgreSQL。两套 SQL 创建第 4 节的表、约束与索引，插入默认管理员、默认模型和 `settings.id = 'default-setting'`。种子使用 `ON CONFLICT DO NOTHING`，重复执行保留已有配置、模型和管理员密码。
 - 初始管理员为 `users.id = 'admin'`、`admin@admin.com`、`system_role = 'admin'`、`status = 1`，密码 `admin`。SQL 写入该密码的 Argon2id PHC 哈希，参数为 `m=65536,t=3,p=2`、32 字节结果和随机盐。部署时设置 `users.password_hash` 与 `settings.jwt_secret`。
-- 先执行目标数据库对应的初始化 SQL，再启动 Go 服务。启动时连接数据库、验证所需表和字段，并读取 `settings.id = 'default-setting'`。缺少结构或基础记录时返回初始化错误。升级既有数据库时，需要把 `agents`、`knowledge_bases`、`agent_knowledge_bases` 的 `owner_user_id` 更名为 `user_id`，为 `models`、`messages`、`agent_runs` 增加 `user_id` 列，并从 `conversations.user_id`、`agents.user_id` 回填消息和任务。
+- 先执行目标数据库对应的初始化 SQL，再启动 Go 服务。启动时连接数据库、验证所需表和字段，并读取 `settings.id = 'default-setting'`。缺少结构或基础记录时返回初始化错误。升级既有数据库时，需要把知识库的 `files` JSON 迁移到 `knowledge_files` 表，把知识库与目录统一为 `knowledge_bases` 目录树（根节点 `parent_id` 为空且 `root_id = id`），为 `agents`、`models`、`messages`、`agent_runs` 增加 `user_id` 或 `created_at` 等缺失列，并从 `conversations.user_id`、`agents.user_id` 回填消息和任务。
 - 日常部署调整使用 `UPDATE settings … WHERE id = 'default-setting'`。调整模型连接使用 `UPDATE models … WHERE id = 'default-model'`，也可添加其他有独立字符串 ID 的模型预设；`models.user_id` 为空字符串表示部署级共享模型，填写用户 ID 则仅该用户可见可用。避免把实际 provider 密钥写入可提交的初始化脚本。
 
 ### 3.3 全局设置
@@ -111,7 +111,7 @@ database:
 | `jwtSecret` | `jwt_secret` | `QsxHGq.+e}UZcgH*we5QdkDW>e!=UFhS` | 开发初始化值，至少 32 字节。重启后用于 JWT 签发和校验 |
 | `basePath` | `base_path` | `/` | 重启后配置页面、静态资源和 API 路由前缀 |
 | `proxy` | `proxy` | 空字符串 | 全局网络请求代理，支持 `http`、`https`、`socks5`；空字符串使用系统环境代理。重启后生效 |
-| `maxRequestBodySize` | `max_request_body_size` | `20971520`（字节） | 重启后配置 Hertz 请求体上限 |
+| `maxRequestBodySize` | `max_request_body_size` | `125829120`（字节） | 重启后配置 Hertz 请求体上限 |
 | App Server 路径 | `codex_executable` | 空字符串 | 重启后生效。Windows 约定位置自动发现见第 6 节 |
 | 独立版 App Server | `codex_standalone` | `true` | 重启后生效。SQLite 用 `1`，PostgreSQL 用 `TRUE` |
 | Office 转换程序 | `markitdown` | 空字符串 | 重启后生效，填命令或可执行文件路径 |
@@ -148,15 +148,16 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `api_keys` | `id` 主键，`user_id` 引用用户，`key_hash` 唯一，`name`、`last_used_at`、`expires_at`、`revoked_at`、`created_at` |
 | `models` | 第 3.4 节字段，`id` 主键，`user_id` 所属用户（空字符串为部署级共享模型），`name` 唯一 |
 | `settings` | 字符串主键 `id = 'default-setting'`，第 3.3 节字段，全局单行 |
-| `agents` | `id` 主键，`user_id` 引用用户，`name`、`instructions`、`root_path` 唯一、`model_id`、`status`，另有 `UNIQUE(id, user_id)` |
-| `knowledge_bases` | `id` 主键，`user_id` 引用用户，`name`、`description`（简介说明）、唯一 `root_path`、`status`、`files`，另有 `UNIQUE(id, user_id)` |
-| `agent_knowledge_bases` | `agent_id`、`knowledge_base_id` 组成主键，另有 `user_id`、`created_at`。两组复合外键分别引用 Agent 和知识库的 ID 与所有者 |
+| `agents` | `id` 主键，`user_id` 引用用户，`name`、`instructions`、`root_path` 唯一、`model_id`、`status`、`created_at`，另有 `UNIQUE(id, user_id)` |
+| `knowledge_bases` | `id` 主键，`root_id` 根知识库 ID，`parent_id` 上级目录（根节点为空）、`user_id` 引用用户、`name`、`description`（仅根节点）、唯一 `root_path`（仅根节点）、`status`、`created_at`，另有 `UNIQUE(id, user_id)` 与 `UNIQUE(user_id, parent_id, name)`。根节点即知识库，子节点为目录 |
+| `knowledge_files` | `id` 主键，`knowledge_base_id` 所在目录节点（根节点表示知识库根目录）、`user_id`、`name`、`description`（简介说明）、`relative_path`、`converted_path`、`content_hash`、`size`、`media_type`、`conversion_status`、`converter_version`、`conversion_error`、`uploaded_by`、`created_at`、`updated_at` |
+| `agent_knowledge_bases` | `agent_id`、`knowledge_base_id`、`folder_id` 组成主键，另有 `user_id`、`created_at`。两组复合外键分别引用 Agent 和知识库的 ID 与所有者。`folder_id` 为绑定的知识库根节点或目录节点 |
 | `conversations` | `id` 主键，`agent_id`、`user_id` 共同引用 Agent 和所有者，另有 `title`、`app_server_thread_id`、`status`、`UNIQUE(id, agent_id)` |
 | `messages` | `id` 主键，`conversation_id` 引用会话，`user_id` 所属用户，`app_server_item_id`、`role`、`content`、`created_at` |
 | `agent_runs` | `id` 主键，`agent_id` 引用 Agent，`user_id` 所属用户，另有 `conversation_id`、`api_request_id`、`app_server_thread_id`、`app_server_turn_id`、`model_id`、`status`、`created_at`、`started_at`、`finished_at`、`error_summary` |
 
 - 所有列为 `NOT NULL`。全部单列主键及复合主键列使用字符串类型。全局设置的固定主键值为 `'default-setting'`。可选字符串和可空业务引用采用空字符串默认值，非空业务引用在服务层验证。业务资源 `status` 约束为 `0/1`，分别表示禁用或活跃。Agent、知识库归档更新为 `0`。任务记录 `1` 表示待执行或执行中，`0` 表示已结束，具体状态由运行数据区分。
-- 知识库归创建它的用户所有，文件保存在本地数据目录。Agent 通过 `agent_knowledge_bases` 显式关联用户拥有的知识库，关联关系由服务端校验。`files` 默认是空 JSON 数组，用 SQLite TEXT 或 PostgreSQL JSONB，验证根节点为数组。Go 文件集合实现 `driver.Valuer` 和 `sql.Scanner`。
+- 知识库归创建它的用户所有，文件保存在本地数据目录。知识库和目录统一存放在 `knowledge_bases` 目录树中，根节点表示知识库，子节点通过 `parent_id` 表示子目录，所有节点共享 `root_id` 和 `user_id`。文件元数据保存在 `knowledge_files`，`knowledge_base_id` 指向所在目录节点。Agent 通过 `agent_knowledge_bases.folder_id` 显式绑定知识库根节点或某个目录节点。
 - 索引覆盖 Agent 与知识库的 `(user_id, status)`、消息的 `(conversation_id, created_at, id)`、任务的 `(agent_id, status, created_at, id)`。会话 thread ID 与任务 API request ID 分别对非空值建立部分唯一索引。
 - SQLite 将时间保存为文本。PostgreSQL 必填业务时间使用 `TIMESTAMP WITHOUT TIME ZONE`，可选时间用文本表示空值或格式化时间。应用使用部署本地时区，国内部署统一设为 `Asia/Shanghai`。消息和任务时间可保留微秒。对外 OpenAI 响应的 `created` 使用 Unix 秒。
 - Go 实体嵌入 `zorm.EntityStruct`，声明 `column`、`json` 标签和 `GetTableName()`。表名在 `minragEntity.go` 集中定义为常量，实体的 `GetTableName()`、查询、联表、子查询和写操作统一引用这些常量。动态选择的表也必须来自代码内定义的常量集合。
@@ -181,13 +182,19 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | --- | --- |
 | `POST /auth/login` 与 `GET /auth/me` | 登录提交 `{email,password}`，返回 `{token,expires_at}`。当前用户返回 `{id,email,system_role}` |
 | `GET /models` | 返回当前用户可用的激活模型预设（部署级共享模型与本人模型）。展示字段为 `id`、`name`、`model`（映射 `model_name`）、`reasoning_effort`、`service_tier`、`status` |
-| `GET /agents`、`POST /agents`、`PATCH /agents/{id}`、`DELETE /agents/{id}` | 列表、创建、修改、归档。输入 `name`、`instructions`、`model_id`。默认模型由空引用表示 |
+| `GET /agents`、`POST /agents`、`GET /agents/{id}`、`PATCH /agents/{id}`、`DELETE /agents/{id}` | 分页列表、创建、查询、修改、归档。列表按 `created_at`、`id` 倒序，支持 `limit`（默认 10，最大 100）、`before` 游标和 `q` 搜索，返回 `{items,has_more,next_cursor,total}`。输入 `name`、`instructions`、`model_id`。默认模型由空引用表示 |
 | `POST /agents/{id}/attachments` 与 `DELETE /agents/{id}/attachments/{attachment}` | 上传或删除对话附件。上传使用 `multipart/form-data` 的 `file` 字段，单文件最多 10 MiB，返回 `id`、`name`、`path`、`media_type`、`size`、`image` |
-| `GET /knowledge-bases`、`POST /knowledge-bases`、`PATCH /knowledge-bases/{id}`、`DELETE /knowledge-bases/{id}` | 列表、创建、编辑、归档。创建输入为 `name` 和可选的 `description`；编辑可提交 `name`、`description` |
-| `GET /knowledge-bases/{id}/files` 与 `POST /knowledge-bases/{id}/files` | 文件元数据列表。上传使用 `multipart/form-data` 的 `file` 字段 |
+| `GET /knowledge-bases`、`POST /knowledge-bases`、`GET /knowledge-bases/{id}`、`PATCH /knowledge-bases/{id}`、`DELETE /knowledge-bases/{id}` | 分页列表、创建、查询、编辑、归档知识库根节点。列表按 `created_at`、`id` 倒序，支持 `limit`（默认 10，最大 100）、`before` 游标和 `q` 搜索，返回 `{items,has_more,next_cursor,total}`，每项包含目录 `folders`。创建输入为 `name` 和可选的 `description`；编辑可提交 `name`、`description` |
+| `GET /knowledge-bases/{id}/folders` | 分页查询知识库目录树节点。按 `created_at`、`id` 倒序，支持 `limit`（默认 10，最大 100）与 `before` 游标，返回 `{items,has_more,next_cursor,total}`，目录项包含 `id`、`name`、`description`、`parent_id`、`path`、`created_at`、`ancestors` |
+| `GET /knowledge-bases/{id}/entries` | 分页查询指定目录下的子目录和文件，按创建时间倒序混合返回。支持 `folder_id`、`limit`（默认 10，最大 100）与 `before` 游标，返回 `{items,has_more,next_cursor,total}`，每项带 `type` 为 `folder` 或 `file` |
+| `POST /knowledge-bases/{id}/folders` | 创建子目录，提交 `name` 和可选的 `parent_id`，省略时在根节点下创建 |
+| `PATCH /knowledge-bases/{id}/folders/{folder}` | 修改目录名称和简介说明，可提交 `name`、`description`，成功返回 `204`；重命名时同步修改目录下文件的相对路径和 Agent 链接 |
+| `DELETE /knowledge-bases/{id}/folders/{folder}` | 删除目录及其全部子目录和文件，并同步移除绑定这些目录的 Agent 链接 |
+| `GET /knowledge-bases/{id}/files` 与 `POST /knowledge-bases/{id}/files` | 分页文件元数据列表。按 `created_at`、`id` 倒序，支持 `limit`（默认 10，最大 100）、`before` 游标和 `folder_id`（默认根节点），返回 `{items,has_more,next_cursor,total}`。上传使用 `multipart/form-data` 的 `file` 字段和可选的目标目录参数 `folder_id`，省略时上传到根节点 |
 | `GET /knowledge-bases/{id}/files/{file}` 与 `DELETE /knowledge-bases/{id}/files/{file}` | 按文件 ID 下载原件或删除 |
-| `GET /agents/{id}/knowledge-bases` | 返回已关联到 Agent 的知识库 `id`、`name` |
-| `PUT /agents/{id}/knowledge-bases/{kb}` 与 `DELETE /agents/{id}/knowledge-bases/{kb}` | 关联或解除关联自有知识库 |
+| `PATCH /knowledge-bases/{id}/files/{file}` | 修改文件名称和简介说明，可提交 `name`、`description`，返回更新后的文件元数据；重命名后同步 Agent 索引 |
+| `GET /agents/{id}/knowledge-bases` | 返回已关联到 Agent 的知识库目录 `id`、`name`、`folder_id`、`folder_path`，根节点绑定 `folder_path` 为空 |
+| `PUT /agents/{id}/knowledge-bases/{kb}` 与 `DELETE /agents/{id}/knowledge-bases/{kb}` | 通过 `folder` 查询参数绑定或解绑知识库根节点或指定目录；省略 `folder` 时使用知识库根节点 |
 | `GET /agents/{id}/conversations` 与 `POST /agents/{id}/conversations` | 列出会话和创建会话。创建提交 `{title}`，返回 `{id,title}` |
 | `PATCH /agents/{id}/conversations/{conversation}` | 修改会话标题，提交 `{title}`，成功返回 `204` |
 | `DELETE /agents/{id}/conversations/{conversation}` | 删除会话及其消息和运行记录；存在执行中或排队任务时返回 `409` |
@@ -195,7 +202,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 | `POST /agents/{id}/conversations/{conversation}/turns` | 提交 `{content, attachment_ids}`。`content` 最多 512 KiB；无附件时非空，有附件时可为空；附件最多 8 个。浏览器使用 `Accept: text/event-stream`，其他调用方可取得 `202` 和任务状态 |
 | `GET /agents/{id}/conversations/{conversation}/turns` | 查询当前排队或执行中的任务 |
 | `GET /agents/{id}/runs/{run}` 与 `DELETE /agents/{id}/runs/{run}` | 查询单任务或取消任务 |
-| `GET /api-keys`、`POST /api-keys`、`DELETE /api-keys/{id}` | 列表、创建、撤销。创建提交 `{name}`，返回 `{id,key}` |
+| `GET /api-keys`、`POST /api-keys`、`DELETE /api-keys/{id}` | 分页列表、创建、撤销。列表按 `created_at`、`id` 倒序，支持 `limit`（默认 10，最大 100）与 `before` 游标，返回 `{items,has_more,next_cursor,total,active_total}`。创建提交 `{name}`，返回 `{id,key}` |
 
 ### 5.3 OpenAI 兼容接口
 
@@ -248,18 +255,18 @@ Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上�
 
 ## 7. 知识库与文件转换
 
-- 知识库是用户拥有的本地资源，不存在共享、专属或外部目录等分类。Agent 通过关联表显式引用同一用户的知识库，归属链、知识库状态及关联关系均由服务端判断。
-- 文件目录为 `minragdatadir/users/<userID>/knowledge_bases/<knowledgeBaseID>/`。原件按文件 ID 保存，逻辑文件名用于展示和下载。`files` JSON 元数据包括 `id`、`relative_path`、`converted_path`、`content_hash`、`size`、`media_type`、`conversion_status`、`converter_version`、`conversion_error`、`uploaded_by`、`created_at`、`updated_at`。
-- 每文件最多 1 MiB，每库最多 100 个文件，拒绝空文件和同名文件。普通文件校验 UTF-8 文本。配置 MarkItDown 后支持 `.docx`、`.xlsx`、`.pptx`，用临时文件调用转换器，30 秒超时，读取最多 1 MiB 有效 UTF-8 Markdown，保存原件和 `<fileID>.md`。转换失败返回 `422`，转换程序缺失返回 `503`。
-- 通过受数据根目录约束的文件操作访问文件。文件列表只返回授权元数据，下载按文件 ID 取原件，删除更新元数据并清理原件及副本。文件写入与 JSON 数组更新失败时清理本次写入，防止留下半条记录。
-- Agent 绑定且启用的知识库以目录链接挂载到 Agent 工作目录的 `.minrag/knowledge/<知识库名称>/`，生成 `INDEX.md` 列出文件，由 Agent 按需读取。Windows 使用无需管理员权限的 junction，其他平台使用目录符号链接；重名目录追加知识库 ID 后缀。绑定、解绑、改名、归档及每次回合执行前同步链接，解绑或归档后移除。链接不可用时回退为文本注入：优先读取已转换的 Markdown，单文件最多 16 KiB，合计约 64 KiB，保留来源标识并按数据处理。目录链接让 Agent 对知识库文件具备与 Agent 进程相同的文件权限，默认 `danger-full-access` 部署需自行限制沙箱或做好知识库备份。
+- 知识库是用户拥有的本地资源，不存在共享、专属或外部目录等分类。知识库根节点和子目录统一存放在 `knowledge_bases` 目录树中，Agent 通过 `agent_knowledge_bases` 绑定根节点或某个目录节点，归属链、知识库状态及关联关系均由服务端判断。
+- 文件目录为 `minragdatadir/users/<userID>/knowledge_bases/<knowledgeBaseID>/`。原件按文件 ID 保存在所属目录对应的物理子目录中，逻辑文件名 `name` 用于展示和下载。`knowledge_files` 元数据包括 `id`、`knowledge_base_id`、`user_id`、`name`、`description`、`relative_path`、`converted_path`、`content_hash`、`size`、`media_type`、`conversion_status`、`converter_version`、`conversion_error`、`uploaded_by`、`created_at`、`updated_at`。
+- 每文件最多 100 MiB，每库最多 100 个文件，拒绝空文件和同名文件。普通文件校验 UTF-8 文本。配置 MarkItDown 后支持 `.docx`、`.xlsx`、`.pptx`，用临时文件调用转换器，30 秒超时，读取最多 100 MiB 有效 UTF-8 Markdown，保存原件和 `<fileID>.md`。转换失败返回 `422`，转换程序缺失返回 `503`。
+- 通过受数据根目录约束的文件操作访问文件。文件列表只返回授权元数据，下载按文件 ID 取原件，删除记录并清理原件及副本。目录支持重命名和递归删除，重命名同步文件相对路径与 Agent 链接；上传写入失败时清理本次写入，防止留下半条记录。
+- Agent 绑定且启用的知识库目录以目录链接挂载到 Agent 工作目录的 `.minrag/knowledge/<知识库名称>[-<目录路径>]/`，生成 `INDEX.md` 列出绑定目录及其子目录中的文件，由 Agent 按需读取。Windows 使用无需管理员权限的 junction，其他平台使用目录符号链接；重名目录追加知识库 ID 后缀。绑定、解绑、改名、归档、目录删除及每次回合执行前同步链接，解绑或归档后移除。链接不可用时回退为文本注入：优先读取已转换的 Markdown，单文件最多 16 KiB，合计约 64 KiB，保留来源标识并按数据处理。目录链接让 Agent 对知识库文件具备与 Agent 进程相同的文件权限，默认 `danger-full-access` 部署需自行限制沙箱或做好知识库备份。
 
 ## 8. HTTP 启动顺序
 
 1. 解析数据库配置路径，准备 `minragdatadir` 并连接已初始化的库。
 2. 读取 `settings.id = 'default-setting'`，检查 JWT 密钥长度与 Codex 可执行路径，并将未结束任务标记为中断。
 3. 使用 `server_port`、`base_path`、`max_request_body_size` 与固定 Keep-Alive 初始化 Hertz，注册业务路由及只读静态资源路由。
-4. `GET /`、`HEAD /` 以及 `/login`、`/agents`、`/agents/:id`、`/knowledge`、`/api-keys` 提供 `minragdatadir/front/index.html`，HTML 使用 `Cache-Control: no-cache`，并按 `base_path` 注入 `<base href>`，使页面路由可直接访问和刷新。`assets/:file` 只提供构建目录中合法的静态文件，哈希资源可长时缓存。构建产物缺失时首页返回 `503`，模型或 App Server 配置缺失时由对应任务入口明确反馈。
+4. `GET /`、`HEAD /` 以及 `/login`、`/agents`、`/agents/:id`、`/knowledge`、`/knowledge/:id`、`/api-keys` 提供 `minragdatadir/front/index.html`，HTML 使用 `Cache-Control: no-cache`，并按 `base_path` 注入 `<base href>`，使页面路由可直接访问和刷新。`assets/:file` 只提供构建目录中合法的静态文件，哈希资源可长时缓存。构建产物缺失时首页返回 `503`，模型或 App Server 配置缺失时由对应任务入口明确反馈。
 5. 资产、接口与部署子路径同源。默认访问 `http://localhost:738/`，自定义 `base_path` 使用对应的带尾斜杠入口。诊断工作区“无法启动对话”时先检查 turn 接口 HTTP 状态、后端 `message`、可执行文件路径、Agent 工作目录、模型启用状态和 Responses 服务配置。
 
 ## 9. Web 前端规范
@@ -277,7 +284,7 @@ npx shadcn@latest add message bubble message-scroller attachment checkbox trace 
 ```
 
 - `vite.config.ts` 使用 `base: "./"`，`build.outDir` 指向 `../minragdatadir/front`，`emptyOutDir: true` 替换构建产物。开发服务器将 `/api` 和 `/v1` 代理到 `http://127.0.0.1:738`。部署时浏览器按当前页面路径解析 `api/v1/` 并使用同源请求，支持 `base_path`。
-- 页面地址使用同源路径：`/`、`/agents`、`/agents/<agentID>`、`/knowledge`、`/api-keys` 与 `/login`，支持直接访问和刷新。服务端按 `base_path` 注入 `<base href>`，浏览器据此解析 `api/v1/` 和 `assets/` 相对地址；前端路由拦截站内导航并使用 History API 更新地址。登录后按 `minrag-token` 保存浏览器会话，启动时调用 `/auth/me` 恢复当前用户，退出时清除会话。常规 API 统一处理 JSON 响应与空体 `204`。文件上传使用 `FormData`，下载携带认证头。
+- 页面地址使用同源路径：`/`、`/agents`、`/agents/<agentID>`、`/knowledge`、`/knowledge/<knowledgeBaseID>`、`/api-keys` 与 `/login`，支持直接访问和刷新。服务端按 `base_path` 注入 `<base href>`，浏览器据此解析 `api/v1/` 和 `assets/` 相对地址；前端路由拦截站内导航并使用 History API 更新地址。登录后按 `minrag-token` 保存浏览器会话，启动时调用 `/auth/me` 恢复当前用户，退出时清除会话。常规 API 统一处理 JSON 响应与空体 `204`。文件上传使用 `FormData`，下载携带认证头。
 - 使用 `fetch` 发带 Authorization 的 POST SSE。解析跨数据块的事件，按任务 ID 合并流式草稿，完成后以持久消息为准。错误先显示后端 `message`，后端缺少说明时补 HTTP 状态。请求失败时保留输入并允许重试。
 - 浏览器 UI 验证脚本位于 `front/tests/chat-ui.mjs`，覆盖回复逐步增长、连续发送后输入区可见和页面运行错误。运行前先启动服务，并临时安装最新稳定版 `playwright-core`：`npm --prefix front install --no-save playwright-core@latest`，然后执行 `npm --prefix front run test:ui`。
 
@@ -285,7 +292,7 @@ npx shadcn@latest add message bubble message-scroller attachment checkbox trace 
 
 - **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色、卡片与弹层、侧栏均使用 `#ffffff`，主文字使用深石板色（`oklch(0.129 0.042 264.695)`），边框使用浅灰（`oklch(0.929 0.013 255.508)`），操作强调色使用深石板色（`oklch(0.208 0.042 265.755)`），与 shadcn-admin 的中性 slate 配色一致。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。
 - 按钮、表单、输入、弹窗、下拉、标签页、卡片、提示、确认及空状态均复用 shadcn/ui。业务布局组合这些组件。移动端用 Sheet 导航和单列布局，桌面用侧栏和内容区。可见控件应有明确用途，统一提供载入、空列表、错误和禁用反馈。
-- 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。智能体列表支持创建、设置和归档，点击卡片上半部分可直接进入工作区；创建与设置使用相同字段：名称、系统提示词、模型和知识库关联。知识库关联使用可搜索的下拉多选，已选项以标签展示，适配知识库较多的情况。Agent 工作区为对话界面，包含会话列表、对话区和输入区；对话区右上角提供当前会话的重命名与删除操作，删除会话前需要二次确认。知识库支持创建、编辑名称与简介说明、归档、上传、下载、删除。API 密钥页支持创建、一次性复制和撤销。
+- 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。智能体列表支持创建、设置和归档，点击卡片上半部分可直接进入工作区；创建与设置使用相同字段：名称、系统提示词、模型和知识库关联。智能体列表、知识库列表和知识库文件列表按创建时间倒序、每页 10 条从数据库分页查询，滚动到底部自动加载下一页，搜索由服务端匹配。知识库关联使用可搜索的下拉多选，可选择整个知识库或其中某个目录，已选项以标签展示，适配知识库较多的情况。Agent 工作区为对话界面，包含会话列表、对话区和输入区；对话区右上角提供当前会话的重命名与删除操作，删除会话前需要二次确认。知识库支持创建、编辑名称与简介说明、归档；点击知识库卡片进入 `/knowledge/<knowledgeBaseID>` 二级页面，以 Windows 资源管理器形式展示知识库根节点、左侧目录树、面包屑和当前目录的文件夹与文件。左侧目录树按创建时间倒序每页 10 条滚动加载；右侧文件夹与文件按创建时间倒序混合分页、每页 10 条滚动加载。支持新建、编辑（名称和简介说明）、删除文件夹，以及编辑、上传、下载和删除文件。API 密钥页支持创建、一次性复制和撤销，列表按创建时间倒序每页 10 条滚动加载。
 - 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。输入区提供附件和图片按钮、待发送附件预览与移除、拖入或粘贴图片，附件随回合提交。不同会话可同时发送，每个会话独立维护流式草稿、思考摘要、工具步骤与取消状态；同一会话的回合仍按顺序执行。刷新后读取数据库消息。消息按每页 20 条加载，滚动到顶部或点击“加载更早的消息”时使用游标异步加载更早历史并保持滚动位置。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区参照主流大模型聊天界面：内容居中并限制宽度，助手消息带头像且以无气泡正文展示，用户消息使用右侧气泡，日期分隔使用小标签，消息时间显示到秒，输入区为居中的圆角组合框。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble`、`Trace` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。助手消息和流式草稿使用 Streamdown 渲染 GFM Markdown（按 shadcn AI Elements 的 `MessageResponse` 模式封装为 `front/src/components/ui/message-response.tsx`），用户消息保留纯文本；`index.css` 引入 `streamdown/styles.css`，并用相对自身位置的 `@source "../node_modules/streamdown/dist/*.js"` 扫描 Streamdown 生成的工具类。这些类若未编译，代码块的复制和下载按钮会继承 `pointer-events: none` 而无法点击。思考摘要和工具步骤使用 `Trace` 折叠展示，仅保留当前运行过程，刷新后以数据库消息为准；思考摘要、工具步骤和助手输出文本按事件到达顺序编入同一条运行时间线，体现思考、输出与命令执行的先后关系。
 
 ## 10. 安装、构建与启动
@@ -316,7 +323,7 @@ Docker 部署从已构建的前端产物打包，运行目录为 `/app`。容器
 | Agent 隔离 | 两个 Agent 目录和会话独立；同一会话任务按序，不同会话及不同 Agent 可并发。验证单 Agent 20 个、全局 100 个执行上限和 500 个排队容量。用两个用户验证跨用户 API 及越界文件访问被拒绝。单独验证实际 App Server 沙箱限制其他 Agent 路径的读取与写入 |
 | Agent 配置 | 创建和修改 Agent 时保存名称、系统提示词与模型，工作目录按 Agent ID 生成；归档后不再出现在列表中，历史会话和文件仍保留 |
 | 数据目录 | 创建两个 Agent 时各自获得正确的工作目录。目录归属和规范化路径检查有效，越界路径及符号链接重定向均被拒绝 |
-| 知识库 | 验证创建、改名、归档、上传和下载，文件保存在本地数据目录。Office 文件生成 Markdown。验证上传大小限制、转换失败、越权下载与文本注入上限。知识库关联后在 Agent 的 `.minrag/knowledge/` 生成目录链接和 `INDEX.md`，Codex 能读取链接中的文件；改名、归档、解绑后链接同步更新或移除。链接不可用时回退到文本注入。重复和并发关联只保留一行 |
+| 知识库 | 验证创建、改名、归档、多级目录、目录名称与简介说明编辑、递归删除、文件名称与简介说明编辑、上传和下载，文件保存在本地数据目录对应子目录。Office 文件生成 Markdown。验证上传大小限制、转换失败、越权下载与文本注入上限。知识库卡片可进入 `/knowledge/<knowledgeBaseID>` 二级页面，目录树、面包屑和文件夹导航正常，直接访问和刷新可用。左侧目录树和右侧文件夹/文件混合列表均按创建时间倒序每页 10 条滚动加载。知识库或目录绑定后在 Agent 的 `.minrag/knowledge/` 生成目录链接和 `INDEX.md`，Codex 能读取绑定目录及其子目录中的文件；改名、归档、解绑、重命名或删除目录后链接同步更新或移除。链接不可用时回退到文本注入。重复和并发关联只保留一行 |
 | 兼容 API | 用应用 API Key 请求模型列表和含历史的非流式及 SSE 聊天。无效 key、非法字段和越权 Agent 被拒绝 |
 | 前端 | 首页与自定义路径加载正常，产物为 `minragdatadir/front/index.html` 和 `assets/`。浅色和 shadcn 组件在桌面、移动端及系统深色偏好下保持一致。智能体列表的新建和设置使用相同字段并可保存名称、提示词、模型和知识库关联；工作区标题显示当前会话名称，能发消息，错误可读 |
 | 工程 | `go test ./...`、`go vet ./...`、`npm --prefix front run lint` 和 `npm --prefix front run build` 通过 |

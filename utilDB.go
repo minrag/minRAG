@@ -197,18 +197,20 @@ var requiredTables = []string{
 	tableSettingsName,
 	tableAgentsName,
 	tableKnowledgeBasesName,
+	tableKnowledgeFilesName,
 	tableAgentKnowledgeBasesName,
 	tableConversationsName,
 	tableMessagesName,
 	tableAgentRunsName,
 }
 
-// requiredColumns 启动时必须存在的用户隔离字段
+// requiredColumns 启动时必须存在的用户隔离和目录字段
 var requiredColumns = map[string][]string{
 	tableModelsName:              {"user_id"},
 	tableAgentsName:              {"user_id"},
-	tableKnowledgeBasesName:      {"user_id"},
-	tableAgentKnowledgeBasesName: {"user_id"},
+	tableKnowledgeBasesName:      {"user_id", "root_id", "parent_id"},
+	tableKnowledgeFilesName:      {"user_id", "name"},
+	tableAgentKnowledgeBasesName: {"user_id", "folder_id"},
 	tableMessagesName:            {"user_id"},
 	tableAgentRunsName:           {"user_id"},
 }

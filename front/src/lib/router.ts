@@ -8,6 +8,7 @@ export type AppRoute =
   | { name: "agents" }
   | { name: "agent"; agentId: string }
   | { name: "knowledge" }
+  | { name: "knowledge-detail"; knowledgeBaseId: string }
   | { name: "api-keys" }
   | { name: "not-found" }
 
@@ -65,7 +66,16 @@ export function parseRoute(): AppRoute {
       }
     }
   }
-  if (segments[0] === "knowledge" && segments.length === 1) return { name: "knowledge" }
+  if (segments[0] === "knowledge") {
+    if (segments.length === 1) return { name: "knowledge" }
+    if (segments.length === 2) {
+      try {
+        return { name: "knowledge-detail", knowledgeBaseId: decodeURIComponent(segments[1]) }
+      } catch {
+        return { name: "not-found" }
+      }
+    }
+  }
   if (segments[0] === "api-keys" && segments.length === 1) return { name: "api-keys" }
 
   return { name: "not-found" }

@@ -19,7 +19,6 @@ package main
 
 import (
 	"database/sql/driver"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -38,9 +37,11 @@ const (
 	tableSettingsName = "settings"
 	// agents 智能体表
 	tableAgentsName = "agents"
-	// knowledge_bases 知识库表
+	// knowledge_bases 知识库目录树表,根节点为知识库,子节点为目录
 	tableKnowledgeBasesName = "knowledge_bases"
-	// agent_knowledge_bases Agent 与知识库关联表
+	// knowledge_files 知识库文件表
+	tableKnowledgeFilesName = "knowledge_files"
+	// agent_knowledge_bases Agent 与知识库目录关联表
 	tableAgentKnowledgeBasesName = "agent_knowledge_bases"
 	// conversations 会话表
 	tableConversationsName = "conversations"
@@ -279,6 +280,9 @@ type Agent struct {
 
 	// Status 状态 禁用/归档(0),活跃(1)
 	Status int `column:"status" json:"status"`
+
+	// CreatedAt 创建时间
+	CreatedAt DBTime `column:"created_at" json:"created_at"`
 }
 
 // GetTableName 获取表名称
@@ -291,109 +295,81 @@ func (entity *Agent) GetPKColumnName() string {
 	return "id"
 }
 
-// KnowledgeFile 知识库文件元数据,存储于 knowledge_bases.files JSON 数组
+// KnowledgeFile 知识库文件元数据
 type KnowledgeFile struct {
+	zorm.EntityStruct
+
 	// Id 文件 ID
-	Id string `json:"id"`
+	Id string `column:"id" json:"id"`
+
+	// KnowledgeBaseId 所属目录节点,根节点表示知识库根目录
+	KnowledgeBaseId string `column:"knowledge_base_id" json:"knowledge_base_id"`
+
+	// UserId 所属用户
+	UserId string `column:"user_id" json:"user_id"`
 
 	// Name 逻辑文件名,用于展示和下载
-	Name string `json:"name"`
+	Name string `column:"name" json:"name"`
+
+	// Description 说明备注
+	Description string `column:"description" json:"description"`
 
 	// RelativePath 原件相对路径
-	RelativePath string `json:"relative_path"`
+	RelativePath string `column:"relative_path" json:"relative_path"`
 
 	// ConvertedPath 转换后的 Markdown 相对路径
-	ConvertedPath string `json:"converted_path"`
+	ConvertedPath string `column:"converted_path" json:"converted_path"`
 
 	// ContentHash 内容 SHA-256
-	ContentHash string `json:"content_hash"`
+	ContentHash string `column:"content_hash" json:"content_hash"`
 
 	// Size 原件大小
-	Size int64 `json:"size"`
+	Size int64 `column:"size" json:"size"`
 
 	// MediaType 媒体类型
-	MediaType string `json:"media_type"`
+	MediaType string `column:"media_type" json:"media_type"`
 
 	// ConversionStatus 转换状态
-	ConversionStatus string `json:"conversion_status"`
+	ConversionStatus string `column:"conversion_status" json:"conversion_status"`
 
 	// ConverterVersion 转换器版本
-	ConverterVersion string `json:"converter_version"`
+	ConverterVersion string `column:"converter_version" json:"converter_version"`
 
 	// ConversionError 转换错误
-	ConversionError string `json:"conversion_error"`
+	ConversionError string `column:"conversion_error" json:"conversion_error"`
 
 	// UploadedBy 上传用户
-	UploadedBy string `json:"uploaded_by"`
+	UploadedBy string `column:"uploaded_by" json:"uploaded_by"`
 
 	// CreatedAt 创建时间
-	CreatedAt DBTime `json:"created_at"`
+	CreatedAt DBTime `column:"created_at" json:"created_at"`
 
 	// UpdatedAt 更新时间
-	UpdatedAt DBTime `json:"updated_at"`
+	UpdatedAt DBTime `column:"updated_at" json:"updated_at"`
 }
 
-// KnowledgeFiles 知识库文件集合,实现 driver.Valuer 和 sql.Scanner
-// 使用结构体包装而不是切片,避免 zorm 把切片展开为 IN 参数
-type KnowledgeFiles struct {
-	Items []KnowledgeFile
+// GetTableName 获取表名称
+func (entity *KnowledgeFile) GetTableName() string {
+	return tableKnowledgeFilesName
 }
 
-// Value 实现 driver.Valuer 接口
-func (files KnowledgeFiles) Value() (driver.Value, error) {
-	items := files.Items
-	if items == nil {
-		items = []KnowledgeFile{}
-	}
-	b, err := json.Marshal(items)
-	if err != nil {
-		return nil, err
-	}
-	return string(b), nil
+// GetPKColumnName 获取主键字段名
+func (entity *KnowledgeFile) GetPKColumnName() string {
+	return "id"
 }
 
-// Scan 实现 sql.Scanner 接口
-func (files *KnowledgeFiles) Scan(value interface{}) error {
-	var data []byte
-	switch v := value.(type) {
-	case nil:
-		files.Items = []KnowledgeFile{}
-		return nil
-	case []byte:
-		data = v
-	case string:
-		data = []byte(v)
-	default:
-		return fmt.Errorf("KnowledgeFiles: unsupported type %T", value)
-	}
-	if len(data) == 0 {
-		data = []byte("[]")
-	}
-	files.Items = make([]KnowledgeFile, 0)
-	return json.Unmarshal(data, &files.Items)
-}
-
-// MarshalJSON 保证空集合输出 JSON 数组
-func (files KnowledgeFiles) MarshalJSON() ([]byte, error) {
-	items := files.Items
-	if items == nil {
-		items = []KnowledgeFile{}
-	}
-	return json.Marshal(items)
-}
-
-// UnmarshalJSON 解析 JSON 数组
-func (files *KnowledgeFiles) UnmarshalJSON(data []byte) error {
-	files.Items = make([]KnowledgeFile, 0)
-	return json.Unmarshal(data, &files.Items)
-}
-
-// KnowledgeBase 知识库
+// KnowledgeBase 知识库目录节点,根节点为知识库
 type KnowledgeBase struct {
 	zorm.EntityStruct
 
 	// Id 主键
 	Id string `column:"id" json:"id"`
+
+	// RootId 根知识库 ID,根节点等于自身 ID
+	RootId string `column:"root_id" json:"root_id"`
+
+	// ParentId 上级目录,空字符串表示知识库根节点
+	ParentId string `column:"parent_id" json:"parent_id"`
 
 	// UserId 所属用户
 	UserId string `column:"user_id" json:"user_id"`
@@ -401,17 +377,17 @@ type KnowledgeBase struct {
 	// Name 名称
 	Name string `column:"name" json:"name"`
 
-	// Description 简介说明
+	// Description 简介说明,仅根节点使用
 	Description string `column:"description" json:"description"`
 
-	// RootPath 文件目录,相对于 minragdatadir
+	// RootPath 文件目录,相对于 minragdatadir,仅根节点使用
 	RootPath string `column:"root_path" json:"root_path"`
 
 	// Status 状态 禁用/归档(0),活跃(1)
 	Status int `column:"status" json:"status"`
 
-	// Files 文件元数据
-	Files KnowledgeFiles `column:"files" json:"files"`
+	// CreatedAt 创建时间
+	CreatedAt DBTime `column:"created_at" json:"created_at"`
 }
 
 // GetTableName 获取表名称
@@ -433,6 +409,9 @@ type AgentKnowledgeBase struct {
 
 	// KnowledgeBaseId 知识库 ID
 	KnowledgeBaseId string `column:"knowledge_base_id" json:"knowledge_base_id"`
+
+	// FolderId 绑定的目录,空字符串表示整个知识库根目录
+	FolderId string `column:"folder_id" json:"folder_id"`
 
 	// UserId 所属用户
 	UserId string `column:"user_id" json:"user_id"`

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react"
-import { Download, FileText, Library, Loader2, MoreHorizontal, Plus, Search, Trash2, Upload } from "lucide-react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { FileText, Library, Loader2, MoreHorizontal, Plus, Search, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -22,46 +22,105 @@ import {
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
-import { api, type KnowledgeBase, type KnowledgeFileMeta } from "@/lib/api"
+import { api, type KnowledgeBase } from "@/lib/api"
 
-export function KnowledgeBasesPage() {
+const knowledgeBasePageSize = 10
+
+export function KnowledgeBasesPage({
+  onOpenKnowledgeBase,
+}: {
+  onOpenKnowledgeBase: (kb: KnowledgeBase) => void
+}) {
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[]>([])
+  const [knowledgeBaseTotal, setKnowledgeBaseTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [nextCursor, setNextCursor] = useState("")
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [renameTarget, setRenameTarget] = useState<KnowledgeBase | null>(null)
   const [archiveTarget, setArchiveTarget] = useState<KnowledgeBase | null>(null)
-  const [filesTarget, setFilesTarget] = useState<KnowledgeBase | null>(null)
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
   const [renameName, setRenameName] = useState("")
   const [renameDescription, setRenameDescription] = useState("")
   const [saving, setSaving] = useState(false)
   const [query, setQuery] = useState("")
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
 
   const refresh = useCallback(async () => {
-    const kbList = await api.knowledgeBases()
-    setKnowledgeBases(kbList)
-  }, [])
+    const page = await api.knowledgeBases({
+      limit: knowledgeBasePageSize,
+      q: query.trim(),
+    })
+    setKnowledgeBases(page.items)
+    setKnowledgeBaseTotal(page.total)
+    setHasMore(page.has_more)
+    setNextCursor(page.next_cursor)
+  }, [query])
 
   useEffect(() => {
     let cancelled = false
-    api
-      .knowledgeBases()
-      .then((kbList) => {
-        if (!cancelled) setKnowledgeBases(kbList)
-      })
-      .catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : "加载失败")
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
+    const timer = window.setTimeout(() => {
+      setLoading(true)
+      api
+        .knowledgeBases({ limit: knowledgeBasePageSize, q: query.trim() })
+        .then((page) => {
+          if (cancelled) return
+          setKnowledgeBases(page.items)
+          setKnowledgeBaseTotal(page.total)
+          setHasMore(page.has_more)
+          setNextCursor(page.next_cursor)
+        })
+        .catch((error: unknown) => {
+          if (!cancelled) toast.error(error instanceof Error ? error.message : "加载失败")
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false)
+        })
+    }, 250)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
-  }, [])
+  }, [query])
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore || !nextCursor) return
+    setLoadingMore(true)
+    try {
+      const page = await api.knowledgeBases({
+        limit: knowledgeBasePageSize,
+        before: nextCursor,
+        q: query.trim(),
+      })
+      setKnowledgeBases((previous) => {
+        const known = new Set(previous.map((kb) => kb.id))
+        return [...previous, ...page.items.filter((kb) => !known.has(kb.id))]
+      })
+      setKnowledgeBaseTotal(page.total)
+      setHasMore(page.has_more)
+      setNextCursor(page.next_cursor)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "加载更多失败")
+    } finally {
+      setLoadingMore(false)
+    }
+  }, [hasMore, loadingMore, nextCursor, query])
+
+  useEffect(() => {
+    const node = sentinelRef.current
+    if (!node || !hasMore) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void loadMore()
+      },
+      { rootMargin: "200px" },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasMore, loadMore])
 
   async function createKnowledgeBase(event: React.FormEvent) {
     event.preventDefault()
@@ -109,15 +168,6 @@ export function KnowledgeBasesPage() {
     }
   }
 
-  const keyword = query.trim().toLowerCase()
-  const filteredKnowledgeBases = keyword
-    ? knowledgeBases.filter(
-        (kb) =>
-          kb.name.toLowerCase().includes(keyword) ||
-          kb.description.toLowerCase().includes(keyword),
-      )
-    : knowledgeBases
-
   return (
     <div className="animate-fade-up mx-auto flex w-full max-w-7xl flex-col gap-6">
       <PageHeader
@@ -144,7 +194,7 @@ export function KnowledgeBasesPage() {
           />
         </div>
         <Badge variant="outline" className="rounded-full px-3 py-1">
-          {filteredKnowledgeBases.length} 个知识库
+          {knowledgeBaseTotal} 个知识库
         </Badge>
       </div>
 
@@ -152,59 +202,70 @@ export function KnowledgeBasesPage() {
         <div className="flex h-40 items-center justify-center">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>
-      ) : knowledgeBases.length === 0 ? (
-        <Card>
-          <CardContent className="py-12">
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <Library />
-                </EmptyMedia>
-                <EmptyTitle>还没有知识库</EmptyTitle>
-                <EmptyDescription>创建知识库后上传资料，并在 Agent 中关联使用。</EmptyDescription>
-              </EmptyHeader>
-              <Button onClick={() => setCreateOpen(true)}>
-                <Plus className="size-4" />
-                新建知识库
-              </Button>
-            </Empty>
-          </CardContent>
-        </Card>
-      ) : filteredKnowledgeBases.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center text-sm text-muted-foreground">
-            没有找到匹配的知识库。
-          </CardContent>
-        </Card>
+      ) : knowledgeBaseTotal === 0 ? (
+        query.trim() ? (
+          <Card>
+            <CardContent className="py-12 text-center text-sm text-muted-foreground">
+              没有找到匹配的知识库。
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardContent className="py-12">
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Library />
+                  </EmptyMedia>
+                  <EmptyTitle>还没有知识库</EmptyTitle>
+                  <EmptyDescription>创建知识库后上传资料，并在 Agent 中关联使用。</EmptyDescription>
+                </EmptyHeader>
+                <Button onClick={() => setCreateOpen(true)}>
+                  <Plus className="size-4" />
+                  新建知识库
+                </Button>
+              </Empty>
+            </CardContent>
+          </Card>
+        )
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filteredKnowledgeBases.map((kb) => (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {knowledgeBases.map((kb) => (
             <Card
               key={kb.id}
-              className="group transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
+              className="group relative flex flex-col gap-0 overflow-hidden py-0 pb-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
             >
-              <CardHeader className="flex flex-row items-start justify-between gap-3">
-                <div className="flex min-w-0 items-start gap-3">
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/15 to-emerald-500/5 text-emerald-700 ring-1 ring-emerald-500/10">
-                    <Library className="size-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <CardTitle className="truncate text-base">{kb.name}</CardTitle>
-                    {kb.description ? (
-                      <CardDescription className="mt-1 line-clamp-2">
-                        {kb.description}
-                      </CardDescription>
-                    ) : null}
-                  </div>
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 p-6 pb-2 pe-16 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                title={`打开 ${kb.name}`}
+                aria-label={`打开知识库 ${kb.name}`}
+                onClick={() => onOpenKnowledgeBase(kb)}
+              >
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500/15 to-emerald-500/5 text-emerald-700 ring-1 ring-emerald-500/10">
+                  <Library className="size-5" />
                 </div>
+                <div className="min-w-0">
+                  <CardTitle className="truncate text-base">{kb.name}</CardTitle>
+                  {kb.description ? (
+                    <CardDescription className="mt-1 line-clamp-2">
+                      {kb.description}
+                    </CardDescription>
+                  ) : null}
+                </div>
+              </button>
+              <div className="absolute end-3 top-3">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground">
+                    <Button variant="ghost" size="icon" className="text-muted-foreground">
                       <MoreHorizontal className="size-4" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => setFilesTarget(kb)}>管理文件</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onOpenKnowledgeBase(kb)}>
+                      管理文件
+                    </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={() => {
                         setRenameTarget(kb)
@@ -220,19 +281,33 @@ export function KnowledgeBasesPage() {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
-              </CardHeader>
-              <CardContent className="flex items-center justify-between gap-2 pt-1">
+              </div>
+              <CardContent className="mt-auto flex items-center justify-between gap-2 px-6 pb-0 pt-1">
                 <Badge variant="secondary" className="rounded-full">
                   <FileText className="size-3" />
                   本地资料
                 </Badge>
-                <Button variant="ghost" size="sm" onClick={() => setFilesTarget(kb)}>
-                  管理文件
+                <Button variant="ghost" size="sm" onClick={() => onOpenKnowledgeBase(kb)}>
+                  打开目录
                 </Button>
               </CardContent>
             </Card>
-          ))}
-        </div>
+            ))}
+          </div>
+          <div
+            ref={sentinelRef}
+            className="flex h-10 items-center justify-center text-xs text-muted-foreground"
+          >
+            {loadingMore ? (
+              <span className="flex items-center gap-2">
+                <Loader2 className="size-3.5 animate-spin" />
+                加载中…
+              </span>
+            ) : hasMore ? (
+              "向下滚动加载更多"
+            ) : null}
+          </div>
+        </>
       )}
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
@@ -333,150 +408,7 @@ export function KnowledgeBasesPage() {
         </DialogContent>
       </Dialog>
 
-      {filesTarget ? (
-        <FilesDialog
-          key={filesTarget.id}
-          kb={filesTarget}
-          open={filesTarget !== null}
-          onOpenChange={(open) => !open && setFilesTarget(null)}
-        />
-      ) : null}
     </div>
   )
 }
 
-function FilesDialog({
-  kb,
-  open,
-  onOpenChange,
-}: {
-  kb: KnowledgeBase
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const [files, setFiles] = useState<KnowledgeFileMeta[]>([])
-  const [loading, setLoading] = useState(true)
-  const [uploading, setUploading] = useState(false)
-
-  const refresh = useCallback(async () => {
-    try {
-      const list = await api.knowledgeFiles(kb.id)
-      setFiles(list)
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "加载文件失败")
-    } finally {
-      setLoading(false)
-    }
-  }, [kb.id])
-
-  useEffect(() => {
-    let cancelled = false
-    api
-      .knowledgeFiles(kb.id)
-      .then((list) => {
-        if (!cancelled) setFiles(list)
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) toast.error(error instanceof Error ? error.message : "加载文件失败")
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [kb.id])
-
-  async function upload(file: File) {
-    setUploading(true)
-    try {
-      await api.uploadKnowledgeFile(kb.id, file)
-      toast.success("上传成功")
-      await refresh()
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "上传失败")
-    } finally {
-      setUploading(false)
-    }
-  }
-
-  async function remove(file: KnowledgeFileMeta) {
-    try {
-      await api.deleteKnowledgeFile(kb.id, file.id)
-      toast.success("已删除")
-      await refresh()
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "删除失败")
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{kb.name} · 文件</DialogTitle>
-          <DialogDescription>单文件不超过 1MiB，每个知识库最多 100 个文件。</DialogDescription>
-        </DialogHeader>
-        <div className="flex items-center justify-between gap-2">
-          <Badge variant="secondary">{files.length} 个文件</Badge>
-          <label>
-            <input
-              type="file"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                if (file) void upload(file)
-                event.target.value = ""
-              }}
-            />
-            <Button asChild disabled={uploading}>
-              <span className="cursor-pointer">
-                {uploading ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-                上传文件
-              </span>
-            </Button>
-          </label>
-        </div>
-        <Separator />
-        {loading ? (
-          <div className="flex justify-center py-6">
-            <Loader2 className="size-5 animate-spin text-muted-foreground" />
-          </div>
-        ) : files.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">暂无文件</p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {files.map((file) => (
-              <div key={file.id} className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">{file.name}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {(file.size / 1024).toFixed(1)} KiB · {file.media_type || "未知类型"}
-                    {file.conversion_status === "converted" ? " · 已转换" : ""}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="下载"
-                    onClick={() =>
-                      void api.downloadKnowledgeFile(kb.id, file).catch((error: unknown) => {
-                        toast.error(error instanceof Error ? error.message : "下载失败")
-                      })
-                    }
-                  >
-                    <Download className="size-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" title="删除" onClick={() => void remove(file)}>
-                    <Trash2 className="size-4 text-destructive" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  )
-}

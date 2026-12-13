@@ -43,11 +43,21 @@ export type Agent = {
   instructions: string
   model_id: string
   status: number
+  created_at: string
+}
+
+export type PageResult<T> = {
+  items: T[]
+  has_more: boolean
+  next_cursor: string
+  total: number
 }
 
 export type KnowledgeFileMeta = {
   id: string
   name: string
+  description: string
+  knowledge_base_id: string
   relative_path: string
   converted_path: string
   content_hash: string
@@ -61,11 +71,35 @@ export type KnowledgeFileMeta = {
   updated_at: string
 }
 
+export type KnowledgeFolderAncestor = { id: string; name: string }
+
+export type KnowledgeFolder = {
+  id: string
+  name: string
+  description: string
+  parent_id: string
+  path: string
+  created_at: string
+  ancestors: KnowledgeFolderAncestor[]
+}
+
+export type KnowledgeFolderEntry = KnowledgeFolder & { type: "folder" }
+export type KnowledgeFileEntry = KnowledgeFileMeta & { type: "file" }
+export type KnowledgeEntry = KnowledgeFolderEntry | KnowledgeFileEntry
+
 export type KnowledgeBase = {
   id: string
   name: string
   description: string
   status: number
+  folders: KnowledgeFolder[]
+}
+
+export type AgentKnowledgeBinding = {
+  id: string
+  name: string
+  folder_id: string
+  folder_path: string
 }
 
 export type Conversation = { id: string; title: string }
@@ -154,6 +188,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return payload.data as T
 }
 
+function listQuery(params?: {
+  limit?: number
+  before?: string
+  q?: string
+  folder_id?: string
+}) {
+  if (!params) return ""
+  const search = new URLSearchParams()
+  if (params.limit) search.set("limit", String(params.limit))
+  if (params.before) search.set("before", params.before)
+  if (params.q) search.set("q", params.q)
+  if (params.folder_id) search.set("folder_id", params.folder_id)
+  const query = search.toString()
+  return query ? `?${query}` : ""
+}
+
+export type ApiKeyPage = PageResult<ApiKeyInfo> & { active_total: number }
+
 export const api = {
   login(email: string, password: string) {
     return request<{ token: string; expires_at: string }>("POST", "auth/login", { email, password })
@@ -164,8 +216,11 @@ export const api = {
   models() {
     return request<ModelProfile[]>("GET", "models")
   },
-  agents() {
-    return request<Agent[]>("GET", "agents")
+  agents(params?: { limit?: number; before?: string; q?: string }) {
+    return request<PageResult<Agent>>("GET", `agents${listQuery(params)}`)
+  },
+  agent(id: string) {
+    return request<Agent>("GET", `agents/${encodeURIComponent(id)}`)
   },
   createAgent(body: { name: string; instructions: string; model_id: string }) {
     return request<Agent>("POST", "agents", body)
@@ -224,8 +279,11 @@ export const api = {
   cancelRun(agentId: string, runId: string) {
     return request<void>("DELETE", `agents/${agentId}/runs/${runId}`)
   },
-  knowledgeBases() {
-    return request<KnowledgeBase[]>("GET", "knowledge-bases")
+  knowledgeBases(params?: { limit?: number; before?: string; q?: string }) {
+    return request<PageResult<KnowledgeBase>>("GET", `knowledge-bases${listQuery(params)}`)
+  },
+  knowledgeBase(id: string) {
+    return request<KnowledgeBase>("GET", `knowledge-bases/${encodeURIComponent(id)}`)
   },
   createKnowledgeBase(body: { name: string; description?: string }) {
     return request<KnowledgeBase>("POST", "knowledge-bases", body)
@@ -236,12 +294,51 @@ export const api = {
   archiveKnowledgeBase(id: string) {
     return request<void>("DELETE", `knowledge-bases/${id}`)
   },
-  knowledgeFiles(id: string) {
-    return request<KnowledgeFileMeta[]>("GET", `knowledge-bases/${id}/files`)
+  knowledgeFiles(
+    id: string,
+    params?: { folder_id?: string; limit?: number; before?: string },
+  ) {
+    return request<PageResult<KnowledgeFileMeta>>(
+      "GET",
+      `knowledge-bases/${id}/files${listQuery(params)}`,
+    )
   },
-  async uploadKnowledgeFile(id: string, file: File) {
+  knowledgeFolders(id: string, params?: { limit?: number; before?: string }) {
+    return request<PageResult<KnowledgeFolder>>(
+      "GET",
+      `knowledge-bases/${id}/folders${listQuery(params)}`,
+    )
+  },
+  knowledgeEntries(
+    id: string,
+    params?: { folder_id?: string; limit?: number; before?: string },
+  ) {
+    return request<PageResult<KnowledgeEntry>>(
+      "GET",
+      `knowledge-bases/${id}/entries${listQuery(params)}`,
+    )
+  },
+  createKnowledgeFolder(id: string, body: { name: string; parent_id?: string }) {
+    return request<KnowledgeFolder>("POST", `knowledge-bases/${id}/folders`, body)
+  },
+  updateKnowledgeFolder(
+    id: string,
+    folderId: string,
+    body: { name?: string; description?: string },
+  ) {
+    return request<void>(
+      "PATCH",
+      `knowledge-bases/${id}/folders/${encodeURIComponent(folderId)}`,
+      body,
+    )
+  },
+  deleteKnowledgeFolder(id: string, folderId: string) {
+    return request<void>("DELETE", `knowledge-bases/${id}/folders/${encodeURIComponent(folderId)}`)
+  },
+  async uploadKnowledgeFile(id: string, file: File, folderId = "") {
     const form = new FormData()
     form.append("file", file)
+    if (folderId) form.append("folder_id", folderId)
     const response = await fetch(apiUrl(`knowledge-bases/${id}/files`), {
       method: "POST",
       headers: { Authorization: `Bearer ${auth.token}` },
@@ -267,17 +364,30 @@ export const api = {
   deleteKnowledgeFile(kbId: string, fileId: string) {
     return request<void>("DELETE", `knowledge-bases/${kbId}/files/${encodeURIComponent(fileId)}`)
   },
+  updateKnowledgeFile(
+    kbId: string,
+    fileId: string,
+    body: { name?: string; description?: string },
+  ) {
+    return request<KnowledgeFileMeta>(
+      "PATCH",
+      `knowledge-bases/${kbId}/files/${encodeURIComponent(fileId)}`,
+      body,
+    )
+  },
   agentKnowledgeBases(agentId: string) {
-    return request<{ id: string; name: string }[]>("GET", `agents/${agentId}/knowledge-bases`)
+    return request<AgentKnowledgeBinding[]>("GET", `agents/${agentId}/knowledge-bases`)
   },
-  bindKnowledgeBase(agentId: string, kbId: string) {
-    return request<void>("PUT", `agents/${agentId}/knowledge-bases/${kbId}`)
+  bindKnowledgeBase(agentId: string, kbId: string, folderId = "") {
+    const query = folderId ? `?folder=${encodeURIComponent(folderId)}` : ""
+    return request<void>("PUT", `agents/${agentId}/knowledge-bases/${kbId}${query}`)
   },
-  unbindKnowledgeBase(agentId: string, kbId: string) {
-    return request<void>("DELETE", `agents/${agentId}/knowledge-bases/${kbId}`)
+  unbindKnowledgeBase(agentId: string, kbId: string, folderId = "") {
+    const query = folderId ? `?folder=${encodeURIComponent(folderId)}` : ""
+    return request<void>("DELETE", `agents/${agentId}/knowledge-bases/${kbId}${query}`)
   },
-  apiKeys() {
-    return request<ApiKeyInfo[]>("GET", "api-keys")
+  apiKeys(params?: { limit?: number; before?: string }) {
+    return request<ApiKeyPage>("GET", `api-keys${listQuery(params)}`)
   },
   createApiKey(name: string) {
     return request<{ id: string; key: string }>("POST", "api-keys", { name })

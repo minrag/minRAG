@@ -85,7 +85,7 @@ func initRuntimeSettings(ctx context.Context) error {
 		settings.Timeout = defaultTimeoutSeconds
 	}
 	if settings.MaxRequestBodySize <= 0 {
-		settings.MaxRequestBodySize = 20 << 20
+		settings.MaxRequestBodySize = 120 << 20
 	}
 	settings.BasePath = normalizeBasePath(settings.BasePath)
 
