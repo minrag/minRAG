@@ -47,7 +47,7 @@ func TestTomlString(t *testing.T) {
 
 // codexServerExecutable 返回仓库内 Windows 独立版 App Server 路径
 func codexServerExecutable() string {
-	return codexBaseDir + "codex-app-server-x86_64-pc-windows-msvc.exe"
+	return codexBaseDir + "codex-app-server.exe"
 }
 
 // fakeResponsesServer 启动本地 Responses API,返回固定文本

@@ -92,13 +92,17 @@ func initRuntimeSettings(ctx context.Context) error {
 	// 解析 App Server 可执行文件
 	executable := strings.TrimSpace(settings.CodexExecutable)
 	if executable == "" {
+		candidateName := "codex-app-server"
 		if runtime.GOOS == "windows" {
-			candidate := codexBaseDir + "codex-app-server-x86_64-pc-windows-msvc.exe"
-			if pathExist(candidate) {
-				executable = candidate
+			candidateName += ".exe"
+		}
+		candidate := codexBaseDir + candidateName
+		if pathExist(candidate) {
+			executable = candidate
+		} else if runtime.GOOS != "windows" {
+			if path, err := exec.LookPath("codex"); err == nil {
+				executable = path
 			}
-		} else if path, err := exec.LookPath("codex"); err == nil {
-			executable = path
 		}
 	}
 	if executable != "" {

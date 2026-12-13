@@ -52,7 +52,7 @@ minrag/
 │   ├── minrag.db                  初始化后的本地 SQLite 数据库
 │   ├── front/                     Vite 构建产物，含 index.html 和 assets/
 │   ├── codex-app-server/
-│   │   ├── codex-app-server-x86_64-pc-windows-msvc.exe
+│   │   ├── codex-app-server.exe
 │   │   ├── agents/
 │   │   │   └── <agentID>/          每个 Agent 一个目录
 │   │   └── codex-home/            部署级 CODEX_HOME
@@ -214,7 +214,7 @@ Hertz 的 Keep-Alive 为 600 秒。上传文件的业务上限独立执行。管
 
 ### 6.1 启动和协议
 
-1. Windows 默认安装位置是 `minragdatadir/codex-app-server/codex-app-server-x86_64-pc-windows-msvc.exe`。当 `settings.codex_executable` 为空时自动发现该独立二进制。显式路径优先。独立版直接启动，CLI 模式通过 `codex app-server` 启动，由 `codex_standalone` 决定。
+1. 默认安装文件名为 `minragdatadir/codex-app-server/codex-app-server`，Windows 使用 `.exe` 后缀。当 `settings.codex_executable` 为空时自动发现该独立二进制，其他平台也按无后缀文件名查找。显式路径优先。独立版直接启动，CLI 模式通过 `codex app-server` 启动，由 `codex_standalone` 决定。
 2. 每个回合启动一个使用 stdio 的 App Server 子进程，`cwd` 为当前 Agent 的绝对路径，`CODEX_HOME` 为部署级绝对路径。把 `models` 的基址、模型名和可选 API Key 传给子进程，provider 使用 `wire_api = "responses"`。`settings.proxy` 非空时为子进程注入 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`，并保留本机 `NO_PROXY` 以便访问回环兼容代理。子进程结束后回收管道和进程。
 3. 按行读取 JSON-RPC。连接先发送 `initialize` 请求，再发送 `initialized` 通知。用请求 ID 匹配响应，按 thread/turn ID 消费通知，正确处理 `turn/start` 响应到达前的回合通知。
 4. 第一次对话调用 `thread/start`，续聊调用 `thread/resume`。持久会话的 thread ID 源自当前用户、Agent、会话对应的数据库记录。创建和恢复都传入经校验的 `cwd`、Agent 指令、模型、审批与沙箱参数。核对 App Server 返回的 thread ID 和实际工作目录。
@@ -301,7 +301,7 @@ npx shadcn@latest add message bubble message-scroller attachment checkbox trace 
 
 ```powershell
 sqlite3 .\minragdatadir\minrag.db ".bail on" ".read minragdatadir/minrag.sql"
-& .\minragdatadir\codex-app-server\codex-app-server-x86_64-pc-windows-msvc.exe --version
+& .\minragdatadir\codex-app-server\codex-app-server.exe --version
 npm --prefix front ci
 npm --prefix front run build
 go run .
