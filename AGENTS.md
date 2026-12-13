@@ -97,7 +97,7 @@ database:
 
 - `minragdatadir/minrag.sql` 初始化 SQLite，`minragdatadir/minrag.pgsql.sql` 初始化 PostgreSQL。两套 SQL 创建第 4 节的表、约束与索引，插入默认管理员、默认模型和 `settings.id = 'default-setting'`。种子使用 `ON CONFLICT DO NOTHING`，重复执行保留已有配置、模型和管理员密码。
 - 初始管理员为 `users.id = 'admin'`、`admin@admin.com`、`system_role = 'admin'`、`status = 1`，密码 `admin`。SQL 写入该密码的 Argon2id PHC 哈希，参数为 `m=65536,t=3,p=2`、32 字节结果和随机盐。部署时设置 `users.password_hash` 与 `settings.jwt_secret`。
-- 先执行目标数据库对应的初始化 SQL，再启动 Go 服务。启动时连接数据库、验证所需表和字段，并读取 `settings.id = 'default-setting'`。缺少结构或基础记录时返回初始化错误。升级既有数据库时，需要把知识库的 `files` JSON 迁移到 `knowledge_files` 表，把知识库与目录统一为 `knowledge_bases` 目录树（根节点 `parent_id` 为空且 `root_id = id`），为 `agents`、`models`、`messages`、`agent_runs` 增加 `user_id` 或 `created_at` 等缺失列，并从 `conversations.user_id`、`agents.user_id` 回填消息和任务。
+- 先执行目标数据库对应的初始化 SQL，再启动 Go 服务。启动时连接数据库、验证所需表和字段，并读取 `settings.id = 'default-setting'`。缺少结构或基础记录时返回初始化错误。
 - 日常部署调整使用 `UPDATE settings … WHERE id = 'default-setting'`。调整模型连接使用 `UPDATE models … WHERE id = 'default-model'`，也可添加其他有独立字符串 ID 的模型预设；`models.user_id` 为空字符串表示部署级共享模型，填写用户 ID 则仅该用户可见可用。避免把实际 provider 密钥写入可提交的初始化脚本。
 
 ### 3.3 全局设置
@@ -243,7 +243,7 @@ Agent ID 必须可作为单个本地路径段，工作目录必须与按 ID 计�
 
 对话附件保存在 Agent 工作目录的 `.minrag/uploads/`，每个附件使用随机 ID 保存原件和同名 `.json` 元数据。图片按 `localImage` 输入项交给 App Server，其他文件在回合文本中附带相对路径，由 Agent 按需读取。单个附件最多 10 MiB，每条消息最多 8 个；服务端校验附件归属、路径边界、普通文件和大小。用户消息保留 `📎 文件名` 作为展示记录。
 
-Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上传附件分开。链接目录内的 `INDEX.md` 由服务端生成，只包含授权知识库的文件清单；回合输入只附加简短索引说明，不再默认注入知识库全文。
+Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上传附件分开。链接目录内的 `INDEX.md` 由服务端生成，只包含授权知识库的文件清单；回合输入只附加简短索引说明，知识库全文由 Agent 按需读取。
 
 ### 6.3 队列、持久化和流
 
@@ -255,7 +255,7 @@ Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上�
 
 ## 7. 知识库与文件转换
 
-- 知识库是用户拥有的本地资源，不存在共享、专属或外部目录等分类。知识库根节点和子目录统一存放在 `knowledge_bases` 目录树中，Agent 通过 `agent_knowledge_bases` 绑定根节点或某个目录节点，归属链、知识库状态及关联关系均由服务端判断。
+- 知识库是用户拥有的本地资源，由知识库根节点和目录树中的子目录组成。Agent 通过 `agent_knowledge_bases` 绑定根节点或某个目录节点，归属链、知识库状态及关联关系均由服务端判断。
 - 文件目录为 `minragdatadir/users/<userID>/knowledge_bases/<knowledgeBaseID>/`。原件按文件 ID 保存在所属目录对应的物理子目录中，逻辑文件名 `name` 用于展示和下载。`knowledge_files` 元数据包括 `id`、`knowledge_base_id`、`user_id`、`name`、`description`、`relative_path`、`converted_path`、`content_hash`、`size`、`media_type`、`conversion_status`、`converter_version`、`conversion_error`、`uploaded_by`、`created_at`、`updated_at`。
 - 每文件最多 100 MiB，每库最多 100 个文件，拒绝空文件和同名文件。普通文件校验 UTF-8 文本。配置 MarkItDown 后支持 `.docx`、`.xlsx`、`.pptx`，用临时文件调用转换器，30 秒超时，读取最多 100 MiB 有效 UTF-8 Markdown，保存原件和 `<fileID>.md`。转换失败返回 `422`，转换程序缺失返回 `503`。
 - 通过受数据根目录约束的文件操作访问文件。文件列表只返回授权元数据，下载按文件 ID 取原件，删除记录并清理原件及副本。目录支持重命名和递归删除，重命名同步文件相对路径与 Agent 链接；上传写入失败时清理本次写入，防止留下半条记录。
@@ -273,7 +273,6 @@ Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上�
 
 ### 9.1 工程与构建
 
-- 从空目录开始时，在项目根目录运行 `npm create vite@latest --yes -- front --template react-ts --no-interactive` 生成 React + TypeScript 骨架。模板生成器与依赖均使用执行命令时的最新稳定版。也可通过 `npx shadcn@latest init --template vite --base radix --preset nova --name front --no-monorepo` 生成骨架，该命令会从 GitHub 获取模板。`nova` 是 CLI 的预设名，组件样式名为 `radix-nova`。
 - 在 `front` 建立 React + TypeScript Vite 项目，前端入口为 `index.html` 和 `src/main.tsx`。配置 TypeScript 和 Vite 的 `@/* → src/*` 别名。保存 `package.json`、`package-lock.json`、`components.json`、Vite 和 TypeScript 配置。`build` 命令为 `tsc -b && vite build`，`lint` 命令为 `eslint .`。
 - `components.json` 使用 `style: "radix-nova"`、`rsc: false`、`tsx: true`、`iconLibrary: "lucide"`，Tailwind 入口 `src/index.css`、`baseColor: "neutral"`、`cssVariables: true`。别名 `ui`、`components`、`utils`、`lib`、`hooks` 分别指向 `@/components/ui`、`@/components`、`@/lib/utils`、`@/lib`、`@/hooks`。Vite 载入 React 插件与 `@tailwindcss/vite`，CSS 引入 Tailwind、`shadcn/tailwind.css`、`tw-animate-css` 与 Geist。
 - 在 `front` 配好上述项目后，用如下命令生成组件，CLI 使用执行时的最新稳定版。组件文件放在 `src/components/ui`。第一次安装使用 `npm install` 产出锁文件，提交锁文件。后续构建使用 `npm ci`。
