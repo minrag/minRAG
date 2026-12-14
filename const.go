@@ -30,6 +30,9 @@ const (
 	// 前端构建产物目录
 	frontDir = datadir + "front/"
 
+	// 前端公共静态资源目录
+	publicDir = datadir + "public/"
+
 	// 用户知识库文件目录
 	usersDir = datadir + "users/"
 

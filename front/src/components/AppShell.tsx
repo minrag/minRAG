@@ -52,7 +52,7 @@ import {
 } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
 import { api, type Agent, type KnowledgeBase, type Me } from "@/lib/api"
-import { navigateTo, pathForView, useRoute, type PageView } from "@/lib/router"
+import { navigateTo, hrefFor, pathForView, useRoute, type PageView } from "@/lib/router"
 
 const navItems: {
   key: PageView
@@ -222,9 +222,11 @@ export function AppShell({ user, onLogout }: { user: Me; onLogout: () => void })
             <SidebarMenuItem>
               <SidebarMenuButton size="lg" className="gap-3" asChild>
                 <button type="button" onClick={() => navigate("overview")} className="text-start">
-                  <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-primary/70 text-primary-foreground shadow-sm">
-                    <Sparkles className="size-4" />
-                  </div>
+                  <img
+                    src={hrefFor("/public/logo.png")}
+                    alt="minRAG"
+                    className="size-9 shrink-0 rounded-lg object-contain"
+                  />
                   <div className="grid flex-1 leading-tight">
                     <span className="truncate text-sm font-semibold tracking-tight">minRAG</span>
                     <span className="truncate text-[11px] text-muted-foreground">Agent workspace</span>

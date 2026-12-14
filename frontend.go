@@ -20,6 +20,7 @@ package main
 import (
 	"context"
 	"html"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -60,6 +61,46 @@ func funcFrontIndex(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(rendered))
+}
+
+// funcFrontPublicFile 返回 minragdatadir/public 下的公共静态资源
+func funcFrontPublicFile(ctx context.Context, c *app.RequestContext) {
+	relative := strings.TrimPrefix(c.Param("filepath"), "/")
+	if relative == "" || strings.Contains(relative, "..") {
+		c.SetStatusCode(http.StatusNotFound)
+		return
+	}
+	publicAbs, err := filepath.Abs(filepath.Clean(publicDir))
+	if err != nil {
+		c.SetStatusCode(http.StatusNotFound)
+		return
+	}
+	filePath := filepath.Clean(filepath.Join(publicAbs, filepath.FromSlash(relative)))
+	rel, err := filepath.Rel(publicAbs, filePath)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		c.SetStatusCode(http.StatusNotFound)
+		return
+	}
+	info, err := os.Stat(filePath)
+	if err != nil || info.IsDir() {
+		c.SetStatusCode(http.StatusNotFound)
+		return
+	}
+	c.Response.Header.Set("Cache-Control", "public, max-age=86400")
+	if c.IsHead() {
+		c.SetStatusCode(http.StatusOK)
+		return
+	}
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		c.SetStatusCode(http.StatusNotFound)
+		return
+	}
+	contentType := mime.TypeByExtension(filepath.Ext(filePath))
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	c.Data(http.StatusOK, contentType, data)
 }
 
 // funcFrontAsset 返回前端构建产物中的静态资源

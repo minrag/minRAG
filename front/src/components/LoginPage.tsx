@@ -1,12 +1,10 @@
 import { useState } from "react"
 import {
-  Bot,
   Eye,
   EyeOff,
   Layers,
   Loader2,
   ShieldCheck,
-  Sparkles,
   Terminal,
 } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -15,6 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { api, auth, type Me } from "@/lib/api"
+import { hrefFor } from "@/lib/router"
 
 export function LoginPage({ onLogin }: { onLogin: (me: Me) => void }) {
   const [email, setEmail] = useState("")
@@ -47,8 +46,8 @@ export function LoginPage({ onLogin }: { onLogin: (me: Me) => void }) {
         <div className="pointer-events-none absolute -right-32 top-10 size-96 rounded-full border border-primary-foreground/10" />
         <div className="pointer-events-none absolute -right-10 top-32 size-64 rounded-full border border-primary-foreground/10" />
         <div className="relative z-10 flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-xl bg-primary-foreground/10 ring-1 ring-primary-foreground/20 backdrop-blur">
-            <Sparkles className="size-5" />
+          <div className="flex size-10 items-center justify-center rounded-xl bg-white p-1.5 shadow-sm">
+            <img src={hrefFor("/public/logo.png")} alt="minRAG" className="size-full object-contain" />
           </div>
           <div>
             <div className="text-sm font-semibold tracking-tight">minRAG</div>
@@ -95,9 +94,11 @@ export function LoginPage({ onLogin }: { onLogin: (me: Me) => void }) {
       <div className="flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-sm">
           <div className="mb-8 flex items-center gap-3 lg:hidden">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-              <Bot className="size-5" />
-            </div>
+            <img
+              src={hrefFor("/public/logo.png")}
+              alt="minRAG"
+              className="size-10 shrink-0 rounded-xl object-contain"
+            />
             <div>
               <div className="text-sm font-semibold tracking-tight">minRAG</div>
               <div className="text-[11px] text-muted-foreground">Agent workspace</div>

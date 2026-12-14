@@ -51,6 +51,7 @@ minrag/
 │   ├── minrag.pgsql.sql
 │   ├── minrag.db                  初始化后的本地 SQLite 数据库
 │   ├── front/                     Vite 构建产物，含 index.html 和 assets/
+│   ├── public/                    公共静态资源，含 logo.png
 │   ├── codex-app-server/
 │   │   ├── codex-app-server.exe
 │   │   ├── agents/
@@ -266,7 +267,7 @@ Agent 绑定的知识库以目录链接保存在 `.minrag/knowledge/`，与上�
 1. 解析数据库配置路径，准备 `minragdatadir` 并连接已初始化的库。
 2. 读取 `settings.id = 'default-setting'`，检查 JWT 密钥长度与 Codex 可执行路径，并将未结束任务标记为中断。
 3. 使用 `server_port`、`base_path`、`max_request_body_size` 与固定 Keep-Alive 初始化 Hertz，注册业务路由及只读静态资源路由。
-4. `GET /`、`HEAD /` 以及 `/login`、`/agents`、`/agents/:id`、`/knowledge`、`/knowledge/:id`、`/api-keys` 提供 `minragdatadir/front/index.html`，HTML 使用 `Cache-Control: no-cache`，并按 `base_path` 注入 `<base href>`，使页面路由可直接访问和刷新。`assets/:file` 只提供构建目录中合法的静态文件，哈希资源可长时缓存。构建产物缺失时首页返回 `503`，模型或 App Server 配置缺失时由对应任务入口明确反馈。
+4. `GET /`、`HEAD /` 以及 `/login`、`/agents`、`/agents/:id`、`/knowledge`、`/knowledge/:id`、`/api-keys` 提供 `minragdatadir/front/index.html`，HTML 使用 `Cache-Control: no-cache`，并按 `base_path` 注入 `<base href>`，使页面路由可直接访问和刷新。`assets/:file` 只提供构建目录中合法的静态文件，哈希资源可长时缓存。`public/*filepath` 提供 `minragdatadir/public/` 下的公共资源（如 `{{ctx}}/public/logo.png`），缓存 24 小时。构建产物缺失时首页返回 `503`，模型或 App Server 配置缺失时由对应任务入口明确反馈。
 5. 资产、接口与部署子路径同源。默认访问 `http://localhost:738/`，自定义 `base_path` 使用对应的带尾斜杠入口。诊断工作区“无法启动对话”时先检查 turn 接口 HTTP 状态、后端 `message`、可执行文件路径、Agent 工作目录、模型启用状态和 Responses 服务配置。
 
 ## 9. Web 前端规范
@@ -289,7 +290,7 @@ npx shadcn@latest add message bubble message-scroller attachment checkbox trace 
 
 ### 9.2 界面与交互
 
-- **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色、卡片与弹层、侧栏均使用 `#ffffff`，主文字使用深石板色（`oklch(0.129 0.042 264.695)`），边框使用浅灰（`oklch(0.929 0.013 255.508)`），操作强调色使用深石板色（`oklch(0.208 0.042 265.755)`），与 shadcn-admin 的中性 slate 配色一致。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。
+- **淡白色、精致且统一**。全局 `color-scheme: light`。页面底色、卡片与弹层、侧栏均使用 `#ffffff`，主文字使用深石板色（`oklch(0.129 0.042 264.695)`），边框使用浅灰（`oklch(0.929 0.013 255.508)`），操作强调色使用深石板色（`oklch(0.208 0.042 265.755)`），与 shadcn-admin 的中性 slate 配色一致。全局单一主色，统一间距、圆角、边框、文字层级和焦点反馈。字体使用 Geist Variable，中文依次回退到苹方和微软雅黑。侧栏和登录页品牌标志使用 `minragdatadir/public/logo.png`，通过 `{{ctx}}/public/logo.png` 加载。
 - 按钮、表单、输入、弹窗、下拉、标签页、卡片、提示、确认及空状态均复用 shadcn/ui。业务布局组合这些组件。移动端用 Sheet 导航和单列布局，桌面用侧栏和内容区。可见控件应有明确用途，统一提供载入、空列表、错误和禁用反馈。
 - 登录页提供账号、密码和表单反馈。总览提供 Agent 和知识库快捷入口。智能体列表支持创建、设置和归档，点击卡片上半部分可直接进入工作区；创建与设置使用相同字段：名称、系统提示词、模型和知识库关联。智能体列表、知识库列表和知识库文件列表按创建时间倒序、每页 10 条从数据库分页查询，滚动到底部自动加载下一页，搜索由服务端匹配。知识库关联使用可搜索的下拉多选，可选择整个知识库或其中某个目录，已选项以标签展示，适配知识库较多的情况。Agent 工作区为对话界面，包含会话列表、对话区和输入区；对话区右上角提供当前会话的重命名与删除操作，删除会话前需要二次确认。知识库支持创建、编辑名称与简介说明、归档；点击知识库卡片进入 `/knowledge/<knowledgeBaseID>` 二级页面，以 Windows 资源管理器形式展示知识库根节点、左侧目录树、面包屑和当前目录的文件夹与文件。左侧目录树按创建时间倒序每页 10 条滚动加载；右侧文件夹与文件按创建时间倒序混合分页、每页 10 条滚动加载。支持新建、编辑（名称和简介说明）、删除文件夹，以及编辑、上传、下载和删除文件。API 密钥页支持创建、一次性复制和撤销，列表按创建时间倒序每页 10 条滚动加载。
 - 聊天支持从工作区直接发送首条消息，显示已发送消息、流式回复、进行中状态及错误。输入区提供附件和图片按钮、待发送附件预览与移除、拖入或粘贴图片，附件随回合提交。不同会话可同时发送，每个会话独立维护流式草稿、思考摘要、工具步骤与取消状态；同一会话的回合仍按顺序执行。刷新后读取数据库消息。消息按每页 20 条加载，滚动到顶部或点击“加载更早的消息”时使用游标异步加载更早历史并保持滚动位置。任务查询与取消使用第 5.2 节接口。键盘焦点、发送状态和移动端输入区均纳入验收。对话区参照主流大模型聊天界面：内容居中并限制宽度，助手消息带头像且以无气泡正文展示，用户消息使用右侧气泡，日期分隔使用小标签，消息时间显示到秒，输入区为居中的圆角组合框。对话区使用 shadcn AI Elements 的 `MessageScroller`、`Message`、`Bubble`、`Trace` 与 `InputGroup`；收到增量事件时即时追加，App Server 只返回终态文本时按终态文本渐进展示。助手消息和流式草稿使用 Streamdown 渲染 GFM Markdown（按 shadcn AI Elements 的 `MessageResponse` 模式封装为 `front/src/components/ui/message-response.tsx`），用户消息保留纯文本；`index.css` 引入 `streamdown/styles.css`，并用相对自身位置的 `@source "../node_modules/streamdown/dist/*.js"` 扫描 Streamdown 生成的工具类。这些类若未编译，代码块的复制和下载按钮会继承 `pointer-events: none` 而无法点击。思考摘要和工具步骤使用 `Trace` 折叠展示，仅保留当前运行过程，刷新后以数据库消息为准；思考摘要、工具步骤和助手输出文本按事件到达顺序编入同一条运行时间线，体现思考、输出与命令执行的先后关系。

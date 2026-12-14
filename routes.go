@@ -106,6 +106,8 @@ func registerRoutes(h *server.Hertz) {
 		h.HEAD(page, funcFrontIndex)
 	}
 	h.GET("/assets/*filepath", funcFrontAsset)
+	h.GET("/public/*filepath", funcFrontPublicFile)
+	h.HEAD("/public/*filepath", funcFrontPublicFile)
 }
 
 // funcLogin 管理接口登录
